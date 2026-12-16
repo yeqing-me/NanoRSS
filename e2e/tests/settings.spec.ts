@@ -16,6 +16,16 @@ test('one press on Save reports a missing address on its field', async ({ page, 
   await expect(page.locator('form.table__edit')).toHaveCount(0);
 });
 
+test('saving a feed shows its result in place, not an Illegal invocation toast', async ({ page, app }) => {
+  await app.subscribe('a');
+  await page.goto('/settings/feeds');
+  await page.locator('[data-edit]').first().click();
+  await page.locator('#ef-title').fill('Local Renamed');
+  await page.locator('form.table__edit .formactions .btn--primary').click();
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible();
+  await expect(page.getByText('Illegal invocation')).toHaveCount(0);
+});
+
 test('folders are reordered with one request, and an empty name does not cancel a rename', async ({ page }) => {
   await page.goto('/settings/folders');
   for (const name of ['Alpha', 'Beta']) {

@@ -709,6 +709,36 @@ async fn proxies_and_settings() {
 }
 
 #[tokio::test]
+async fn widening_unread_retention_reparses_cached_feeds() {
+    let api = Api::new().await;
+    let day = 86_400;
+    let now = crate::store::now();
+    api.serve("/f", dated_rss("F", &[("old", now - 200 * day), ("new", now - day)]));
+    let r = api.post("/feeds", json!({"url": api.url("/f")})).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let feed = r.body["id"].as_i64().unwrap();
+    assert_eq!(api.entry_titles(feed).await, vec!["new"]);
+
+    assert_eq!(api.patch("/settings", json!({"retain_unread_days": 365})).await.status, StatusCode::OK);
+    let cached: (Option<String>, Option<String>, Option<Vec<u8>>) = api
+        .state
+        .inner
+        .store
+        .read(move |c| {
+            Ok(c.query_row("SELECT etag, last_modified, body_hash FROM feeds WHERE id = ?1", [feed], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(cached, (None, None, None), "the cache must be cleared so the next fetch parses again");
+    api.sql("UPDATE feeds SET last_fetched_at = 0").await;
+    let r = api.post(&format!("/feeds/{feed}/refresh"), json!({})).await;
+    assert_eq!(r.body["inserted"], 1, "{:?}", r.body);
+    assert_eq!(api.entry_titles(feed).await, vec!["new", "old"]);
+}
+
+#[tokio::test]
 async fn referrer_whitelist_rewrites_images_in_entry_responses() {
     let api = Api::new().await;
     let body = r#"<rss version="2.0"><channel><title>Pics</title><item><title>Pics</title><guid>pics</guid><description>&lt;p&gt;&lt;img src="https://img.example.com/a.png"&gt;&lt;img src="https://other.test/b.png"&gt;&lt;/p&gt;</description></item></channel></rss>"#;

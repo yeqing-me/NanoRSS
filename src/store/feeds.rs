@@ -400,6 +400,16 @@ pub fn retry_failing(conn: &Connection, now: i64) -> anyhow::Result<usize> {
     )?)
 }
 
+/// Forget HTTP validators and the response body hash on every feed so the next fetch parses the document again.
+/// Used when the unread retention window changes: entries skipped under the old window must be re-evaluated.
+pub fn reset_fetch_cache(conn: &Connection) -> anyhow::Result<usize> {
+    Ok(conn.execute(
+        "UPDATE feeds SET etag = NULL, last_modified = NULL, body_hash = NULL
+         WHERE etag IS NOT NULL OR last_modified IS NOT NULL OR body_hash IS NOT NULL",
+        [],
+    )?)
+}
+
 /// How many enabled feeds are due: waiting for a fetch slot or being fetched.
 pub fn due_count(conn: &Connection, now: i64) -> anyhow::Result<usize> {
     let n: i64 =

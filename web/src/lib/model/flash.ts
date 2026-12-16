@@ -6,7 +6,12 @@ export interface Timers<T = unknown> {
   cancel: (timer: T) => void;
 }
 
-const REAL: Timers = { after: setTimeout, cancel: (t) => clearTimeout(t as ReturnType<typeof setTimeout>) };
+// Call the timer functions as plain globals: storing `setTimeout` itself on an object and calling it as
+// `timers.after(...)` gives it the object as `this`, which browsers reject with "Illegal invocation".
+const REAL: Timers = {
+  after: (fn, ms) => setTimeout(fn, ms),
+  cancel: (t) => clearTimeout(t as number),
+};
 
 /**
  * Texts by key, written into `texts` (a `$state` record in the app). A newer message in the same place gets its

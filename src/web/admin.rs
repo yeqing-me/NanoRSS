@@ -287,6 +287,10 @@ pub async fn update_settings(
                 // A new default route or name: feeds that failed with the old one are tried again now.
                 store_feeds::retry_failing(tx, store::now())?;
             }
+            if after.retain_unread_days != before.retain_unread_days {
+                // A wider window admits entries an older fetch skipped; cached 304s and body hashes must not hide them.
+                store_feeds::reset_fetch_cache(tx)?;
+            }
             Ok(Ok((after, rerouted)))
         })
         .await??;

@@ -385,6 +385,7 @@ safehttp.get(url, proxy, {If-None-Match, If-Modified-Since})
   永久重定向(301/308) → 连续 3 次一致后更新 feeds.url
   4xx/5xx/网络错误 → 退避（§5.2）
 ```
+- 修改 `retain_unread_days` 时清空所有订阅的 ETag、Last-Modified 与 `body_hash`：新窗口纳入的旧条目不能被 304 或响应体缓存挡住，下一次抓取会重新解析。
 
 ### 5.4 safehttp（出站抓取）
 - 只允许 `http`/`https`；端口默认仅 80/443（`FETCH_ALLOW_PORTS` 追加）；URL ≤ 8 KiB；拒绝 userinfo。目标地址不做限制（回环、私网、链路本地与云元数据地址均可访问），网络访问控制由部署方负责。

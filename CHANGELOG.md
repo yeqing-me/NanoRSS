@@ -16,6 +16,8 @@ All notable changes are recorded here, in English and Chinese. Versions follow [
 
 **Fixed**
 - Save bars no longer paint a white strip under the bar, and the Privacy page's save bar sits directly under its last input row.
+- In-place results (feed refreshes, saves, bulk actions) no longer fail with "Illegal invocation" in browsers: the flash timers call `setTimeout` and `clearTimeout` as globals.
+- Changing the unread retention window clears each feed's HTTP validators and body hash, so the next refresh re-evaluates entries inside the new window.
 - Feeds settings: the 「All」 and 「Problems」 tabs have the same width with centred labels, and a small dot in the corner of 「Problems」 marks feeds with problems.
 
 **Performance**
@@ -35,6 +37,8 @@ All notable changes are recorded here, in English and Chinese. Versions follow [
 
 **修复**
 - 保存栏不再在下方绘制一段白色遮挡区域；隐私页的保存栏紧跟在最后一个输入框下方。
+- 行内结果提示（刷新订阅、保存、批量操作等）不再在浏览器中报 "Illegal invocation"：提示计时器改为以全局方式调用 `setTimeout` 和 `clearTimeout`。
+- 修改未读保留天数后会清空各订阅的 HTTP 校验器与响应体哈希，下一次刷新会重新评估进入新保留窗口的条目。
 - 订阅设置页: 「全部」和「异常」标签等宽且文字居中，有异常时在「异常」右上角显示一个小红点。
 
 **性能**
