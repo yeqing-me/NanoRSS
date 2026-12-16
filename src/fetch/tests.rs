@@ -563,6 +563,83 @@ async fn a_result_for_an_older_configuration_is_dropped() {
     assert_eq!(env.feed_row::<Option<i64>>("last_success_at", id).await, None);
 }
 
+#[tokio::test]
+async fn nodeseek_web_fetches_listed_posts_with_cookie_and_retries_the_same_front_page() {
+    let env = Env::new().await;
+    let home_path = "/?sortBy=postTime";
+    let home = r##"<ul class="post-list">
+          <li class="post-list-item"><div class="post-title"><a href="/post-1-1">Pinned</a>
+            <span title="置顶"><svg><use href="#pin"></use></svg></span></div></li>
+          <li class="post-list-item"><div class="post-title"><a href="/post-101-1">Post 101</a></div></li>
+        </ul>"##;
+    env.server.set(home_path, resp("200 OK", "Content-Type: text/html\r\n", home.as_bytes()));
+    let id = env.add_feed(home_path).await;
+    let sealed = env.keyring.seal(&Keyring::aad("feeds", "cookie_enc", id), b"a=1; b=2");
+    env.store
+        .write(move |tx| {
+            tx.execute(
+                "UPDATE feeds SET nodeseek_mode = 'web', cookie_enc = ?2 WHERE id = ?1",
+                rusqlite::params![id, sealed],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    // The post page is missing: the front page was fetched but the new post failed, so the fetch fails.
+    assert!(matches!(env.fetcher.fetch_one(id).await.unwrap(), Outcome::Failed(_)));
+    let post = r#"<div class="nsk-post">
+      <div class="post-title"><h1><a class="post-title-link">Post 101</a></h1></div>
+      <div class="content-item">
+        <a class="author-name">alice</a>
+        <article class="post-content"><p>Body 101</p><script>alert(1)</script></article>
+      </div>
+    </div>
+    <div class="comments"><article class="post-content"><p>Comment</p></article></div>"#;
+    env.server.set("/post-101-1", resp("200 OK", "Content-Type: text/html\r\n", post.as_bytes()));
+    // The front page is byte-for-byte unchanged; it is parsed again so the failed post is retried.
+    assert_eq!(updated(env.fetcher.fetch_one(id).await.unwrap()).inserted, 1);
+
+    let rows: Vec<(String, Option<String>, Option<String>)> = env
+        .store
+        .read(move |c| {
+            let mut st = c.prepare("SELECT dedupe_key, summary_text, content_html FROM entries WHERE feed_id = ?1")?;
+            let rows = st.query_map([id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?))
+            })?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, "id:101");
+    assert!(rows[0].1.as_deref().is_some_and(|s| s.contains("Body 101")));
+    let html = rows[0].2.as_deref().unwrap_or_default();
+    assert!(html.contains("Body 101") && !html.contains("script") && !html.contains("Comment"));
+    let (title, author): (String, Option<String>) = env
+        .store
+        .read(move |c| {
+            Ok(c.query_row("SELECT title, author FROM entries WHERE feed_id = ?1", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?)
+        })
+        .await
+        .unwrap();
+    assert_eq!((title.as_str(), author.as_deref()), ("Post 101", Some("alice")));
+
+    let seen = env.server.seen.lock().unwrap().clone();
+    let paths: Vec<&str> = seen.iter().map(|h| path(h)).collect();
+    assert!(paths.contains(&home_path), "{paths:?}");
+    assert!(paths.contains(&"/post-101-1"), "{paths:?}");
+    assert!(!paths.contains(&"/post-1-1"), "pinned posts are skipped: {paths:?}");
+    assert!(
+        seen.iter()
+            .filter(|h| matches!(path(h), "/?sortBy=postTime" | "/post-101-1"))
+            .all(|h| header(h, "cookie") == Some("a=1; b=2")),
+        "the Cookie is sent to the front page and post pages"
+    );
+}
+
 #[test]
 fn work_queues_hold_each_feed_once_and_are_bounded() {
     let q = WorkQueue::new();

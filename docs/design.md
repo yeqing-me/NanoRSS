@@ -237,6 +237,8 @@ CREATE TABLE feeds (
   -- user_agent    TEXT（0006 迁移）：该订阅自己的 User-Agent；NULL = 跟随全局，见 §5.4
   -- config_rev    INTEGER NOT NULL DEFAULT 0（0009 迁移）：修改 URL/路由/UA/启停时递增，防在途抓取覆盖并发编辑
   -- public_salt   TEXT（0009 迁移）：改址/重定向/仓库改名时锁定原 URL，保公开页永久链接与 RSS guid 稳定
+  -- nodeseek_mode TEXT（0010 迁移）：NodeSeek 订阅的来源 `rss` / `web`；NULL = 普通订阅，见 §6.4
+  -- cookie_enc    BLOB（0010 迁移）：NodeSeek 网页抓取的加密 Cookie（`secret::Sealed`）；NULL = 未设置
   created_at       INTEGER NOT NULL,
   updated_at       INTEGER NOT NULL,
   CHECK ((proxy_mode = 'proxy') = (proxy_id IS NOT NULL))
@@ -366,9 +368,9 @@ CREATE TABLE collection_folders (
 ```
 base     = interval_override ?? settings.default_interval (3600 s)
 observed = 近 14 天有发布时间的条目的到达间隔中位数（≥3 条才启用；无日期条目一律记为抓取时刻，不参与）
-target   = interval_override ?? clamp(observed / 2, 300 s, 86400 s) ?? base
+target   = interval_override ?? clamp(observed / 2, 60 s, 86400 s) ?? base
 floor    = max(ttl_floor, Cache-Control max-age, Expires) // 不早于；no-cache/no-store 覆盖 Expires
-next     = now + clamp(max(target, floor) ± 10% 抖动, max(lo, floor), cap)（自适应时 lo = 300 s，负抖动不击穿 floor）
+next     = now + clamp(max(target, floor) ± 10% 抖动, max(lo, floor), cap)（自适应时 lo = 60 s，负抖动不击穿 floor）
 ```
 失败：`Retry-After` 最优先；429/503 无该头 → 5 min 起指数退避（×2，上限 6 h）；其他错误同样退避；`error_count ≥ 10` 且最近一次成功 > 7 天 → 自动暂停，写 `paused_reason`，UI 显示。成功 → `error_count = 0`。网络设置变了（默认代理改变、某个代理被编辑）→ 所有启用且出错中的订阅立即重试，不等退避：失败的原因可能已经消失。
 
@@ -403,7 +405,7 @@ safehttp.get(url, proxy, {If-None-Match, If-Modified-Since})
 - **请求头**：不发送 Cookie；不发送 Referer。
 - **User-Agent**（`src/safehttp/ua.rs`）：
   - 内置默认 `NanoRSS/<ver> (+https://github.com/DejavuMoe/NanoRSS)`：产品名加版本，括号里是说明来源的项目主页，这是 Feed 阅读器的通行写法。如实表明身份，不冒充浏览器。
-  - 三级取值：订阅自己的 `feeds.user_agent` → 全局设置 `settings.user_agent` → 内置默认。订阅默认不设（跟随全局）。只能逐个订阅设置，批量接口不接受该字段。
+  - 三级取值：订阅自己的 `feeds.user_agent` → 全局设置 `settings.user_agent` → 内置默认。订阅默认不设（跟随全局）。NodeSeek 订阅例外：未设置自己的 UA 时使用内置兼容 UA `Mozilla/5.0 (compatible; NanoRSS/<ver>)`，不跟随全局设置；`GET /settings` 以只读字段 `nodeseek_user_agent` 返回它供界面显示。只能逐个订阅设置，批量接口不接受该字段。
   - 订阅自己的 UA 用于以该订阅名义发出的全部请求：抓取 Feed、网站图标（§5.6）、文章全文（§5.7）。不属于任何订阅的请求（发现订阅源、代理测试、GitHub REST）用全局 UA。
   - 校验：去掉首尾空白后为空表示"未设置"；否则只允许可打印 ASCII（0x20–0x7E），最长 512 字节。因此值里不可能有 CR/LF，无法注入请求头。库里存的值读取时再校验一次，不合格就退回默认。
   - UA 不是机密，明文存储；跨 origin 重定向时保留（其他附加请求头仍然丢弃）。
@@ -442,7 +444,7 @@ safehttp.get(url, proxy, {If-None-Match, If-Modified-Since})
 
 ---
 
-## 6. GitHub 源
+## 6. GitHub 源与 NodeSeek 源
 
 ### 6.1 添加流程
 1. 输入 `owner/repo` 或 GitHub URL → 规范化。
@@ -464,6 +466,14 @@ safehttp.get(url, proxy, {If-None-Match, If-Modified-Since})
 - 仅当请求主机为 `api.github.com` 时附加 `Authorization: Bearer`；由专用 `github::Client` 负责，Feed 抓取路径无法拿到 Token。
 - 从响应头更新 `rate_*`；`401` → `state='invalid'`，停止 REST 调用并在 UI 告警；`403/429` → 按 `Retry-After` / `x-ratelimit-reset` 写 `cooldown_until`；REST 不可用时一切退化为 Atom。
 - GitHub 请求遵循对应子源 feed 的代理选择（Atom）与全局默认代理（REST）。
+
+### 6.4 NodeSeek 源
+- 两种来源，URL 由驱动固定，编辑器只读：`rss` 使用 `https://rss.nodeseek.com/`，走普通 Feed 抓取流程；`web` 使用 `https://www.nodeseek.com/?sortBy=postTime`（按帖子发布时间排序），由 `src/fetch/nodeseek_web.rs` 抓取网页。
+- `feeds.kind` 仍为 `feed`，另由 `feeds.nodeseek_mode` 标记 `rss` / `web`；默认 User-Agent 为 `Mozilla/5.0 (compatible; NanoRSS/{version})`（NodeSeek 的 Cloudflare 规则接受该形式，拒绝伪装 Chrome/Firefox 的声明），仍可在订阅设置中覆盖；清空订阅自己的 UA 时回到该默认值，不跟随全局设置。
+- 网页抓取流程：每次刷新先取排序首页，解析 `li.post-list-item`（跳过置顶，去重键 `id:{帖子 ID}`，规范链接 `/post-{id}-1`），过滤掉已有条目与 tombstone 后，按页面顺序最多取 20 篇未见过的新帖，逐篇抓取帖子页。每篇解析标题、作者、发布时间和首帖 `article.post-content`，与普通 Feed 一样经 `sanitize::html` 清洗并生成摘要；评论不进入正文。解析与清洗走全局 `crate::heavy` 许可，控制瞬时内存。
+- 首页每次刷新都重新解析，不仅凭响应体哈希跳过，否则超过一批的新帖或上次失败的帖子页会因首页未变化而永远不再抓取；首页没有帖子或本批新帖全部抓取失败时按抓取失败记录并退避。成功时保存首页 `body_hash`、`site_url` 与固定标题 `NodeSeek`。
+- Cookie：仅 `web` 模式可用，可选，最长 8192 字节可打印 ASCII；使用 keyring 以 AAD `feeds` / `cookie_enc` / `{feed_id}` 加密存入 `feeds.cookie_enc`，API 只返回 `nodeseek.has_cookie`，不返回 Cookie 本身。抓取首页与帖子页时通过 `safehttp` 带上该 Cookie，因此登录用户可见的权限帖（内版）也会出现在首页并被抓取。跨源重定向由 `safehttp` 清除 Cookie。`rss` 模式携带非空 Cookie 返回 422 `invalid_cookie`。
+- 添加：`POST /nodeseek/feeds`，请求体 `{ mode: "rss"|"web", cookie?, folder_id?, proxy_mode?, proxy_id? }`；与普通订阅一样同步完成首次抓取，失败则删除订阅并返回 422 `fetch_failed`；重复 URL 返回 409 `duplicate`，非法模式或 Cookie 返回 422。网页抓取的订阅隐藏「测试抓取」和「自动抓取全文」；两者 URL 均不可修改（`url_fixed`）。
 
 ---
 
@@ -564,11 +574,11 @@ Cache-Control: no-store                        (/api/v1/*)
 | PATCH | `/folders/{id}` | `{ name? }`（排序统一走 `PUT /folders/order`） |
 | PUT | `/folders/order` | `{ ids }`：全部文件夹的完整顺序，单事务写成位置 0..n-1，返回新列表；缺少、未知或重复的 id 返回 422 `invalid_order`，不改任何位置 |
 | DELETE | `/folders/{id}` | 其下 feed 变为未分类 |
-| GET | `/feeds` | 列表（含 `status: {is, ...}` 结构化健康状态、错误、下次抓取时间；GitHub 子源附 `github: {owner,name,kind,branch,private}`） |
+| GET | `/feeds` | 列表（含 `status: {is, ...}` 结构化健康状态、错误、下次抓取时间；GitHub 子源附 `github: {owner,name,kind,branch,private}`；NodeSeek 订阅附 `nodeseek: {mode, has_cookie}`） |
 | POST | `/feeds/discover` | `{ url, proxy_mode?, proxy_id? }` → `{ candidates: [{url,title}] }`；本身是 feed 则返回自身，HTML 页面则解析 `<link rel=alternate>` |
 | POST | `/feeds` | `{ url, folder_id?, proxy_mode?, proxy_id?, title?, user_agent?, fulltext?, interval?, enabled? }`；默认同步抓取一次（使用所传 UA/代理），失败则不保留并返回 422 `fetch_failed`；`enabled: false` 时跳过首抓直接暂停保存；重复 URL → 409 |
 | GET | `/feeds/{id}` | |
-| PATCH | `/feeds/{id}` | `{ title?, folder_id?, proxy_mode?, proxy_id?, enabled?, interval?, url?, fulltext?, user_agent? }`（`null` 清除）；仅在值实际变化时触发立即抓取，并在响应中返回 `refetch_scheduled`；`user_agent` 为 `null` 或空串表示跟随全局，不合格 → 422 `invalid_user_agent`；恢复启用会清除自动暂停与旧错误并立即抓取。`url` 只适用于普通订阅（GitHub 子源 → 422 `url_fixed`）：经 `safehttp` 校验（422 `invalid_url`），已被其他订阅使用 → 409 `duplicate`；改动后锁定 `public_salt`、丢弃旧地址的 ETag / Last-Modified / body hash / 图标 / 待确认重定向并立即抓取，已有文章保留 |
+| PATCH | `/feeds/{id}` | `{ title?, folder_id?, proxy_mode?, proxy_id?, enabled?, interval?, url?, fulltext?, user_agent? }`（`null` 清除）；仅在值实际变化时触发立即抓取，并在响应中返回 `refetch_scheduled`；`user_agent` 为 `null` 或空串表示跟随全局，不合格 → 422 `invalid_user_agent`；恢复启用会清除自动暂停与旧错误并立即抓取。`url` 只适用于普通订阅（GitHub 子源与 NodeSeek 订阅 → 422 `url_fixed`）：经 `safehttp` 校验（422 `invalid_url`），已被其他订阅使用 → 409 `duplicate`；改动后锁定 `public_salt`、丢弃旧地址的 ETag / Last-Modified / body hash / 图标 / 待确认重定向并立即抓取，已有文章保留 |
 | DELETE | `/feeds/{id}` | |
 | POST | `/feeds/{id}/refresh` | 立即抓取；距上次抓取 < 30 s → 429，正在抓取 → 409 |
 | POST | `/feeds/{id}/test` | `{ url?, proxy_mode?, proxy_id?, user_agent? }`，缺省的项取订阅已保存的值；按这组设置抓取一次并尝试解析，**不修改订阅，也不影响调度**，用于保存前验证。返回 `{ ok, status, elapsed_ms, error, user_agent }`：`ok` 表示拿到了可解析的 Feed；`status` 为 HTTP 状态（网络错误时为 `null`）；`error` 为网络错误或解析失败的原因（仅 HTTP 状态非 2xx 时为 `null`）；`user_agent` 为实际发送的值 |
@@ -586,10 +596,11 @@ Cache-Control: no-store                        (/api/v1/*)
 | PUT | `/github/token` | `{ token }` → `GET /user` 校验并保存；被拒 → 422 `invalid_token`，GitHub 不可达 → 502 `github_unreachable` |
 | DELETE | `/github/token` | 204 |
 | POST | `/github/repos` | `{ repo, sources: [{kind, branch?}], folder_id?, proxy_mode, proxy_id? }` → 201 子源 Feed 数组；`repo` 为 `owner/repo` 或 github.com URL；重复 → 409 |
+| POST | `/nodeseek/feeds` | `{ mode: "rss"\|"web", cookie?, folder_id?, proxy_mode?, proxy_id? }` → 201 Feed；同步首抓，失败 → 422 `fetch_failed`；重复 URL → 409 `duplicate`；`mode` 非法 → 422 `invalid_mode`，Cookie 非法或 `rss` 携带 Cookie → 422 `invalid_cookie`（§6.4） |
 | GET/POST | `/proxies` | `{ name, scheme, host, port, username?, password? }`；密码只写不读（响应仅含 `has_password`） |
 | PATCH/DELETE | `/proxies/{id}` | 删除被 feed 引用或为默认代理 → 409 `in_use` |
 | POST | `/proxies/{id}/test` | 经代理 GET `https://github.com/robots.txt`，返回 `{ ok, status, elapsed_ms, error }` |
-| GET/PATCH | `/settings` | 全局默认代理、默认间隔、保留天数、快捷键开关、每页条数、是否获取网站图标（`fetch_favicons`）、全局 User-Agent（`user_agent`，`null` 或空串 = 内置默认，不合格 → 422 `invalid_user_agent`）、图片 Referer 白名单（`referrer_whitelist`，主机名数组，默认 `["i.111666.best"]`，规范化小写并去重；无效项 → 422 `invalid_referrer_whitelist`）。响应里另带只读的 `default_user_agent`（内置默认值，供界面显示），PATCH 不接受它 |
+| GET/PATCH | `/settings` | 全局默认代理、默认间隔、保留天数、快捷键开关、每页条数、是否获取网站图标（`fetch_favicons`）、全局 User-Agent（`user_agent`，`null` 或空串 = 内置默认，不合格 → 422 `invalid_user_agent`）、图片 Referer 白名单（`referrer_whitelist`，主机名数组，默认 `["i.111666.best"]`，规范化小写并去重；无效项 → 422 `invalid_referrer_whitelist`）。响应里另带只读的 `default_user_agent`（内置默认值）和 `nodeseek_user_agent`（NodeSeek 订阅默认兼容 UA），PATCH 不接受它们 |
 | GET/POST | `/collections` | |
 | GET/PATCH/DELETE | `/collections/{id}` | 含成员 `feed_ids`、`folder_ids`（整体替换）与 `publish_feeds`；`slug` 自定义，`rotate_slug: true` 换成新的随机地址；非公开仓库的子源拒绝加入（`private_feed`） |
 | GET | `/opml/export` | `text/x-opml` 下载 |
@@ -668,7 +679,7 @@ web/
 - 确认：所有需要再确认的操作都在原地确认（触发控件原位出现“取消 / 确认”，焦点在取消，出现后 400 ms 内的点击不生效），没有确认浮层和确认对话框。批量退订也一样：批量栏里的「退订」原地变成「取消 / 确认退订」，旁边写明将删除几个订阅的文章，批量栏的文字一直写着已选几个。
 - 失败：只有读取会话状态失败会挡住整个应用（启动失败卡片，标题「无法连接到 NanoRSS」，位置与登录卡片相同）。共享数据（订阅、文件夹、计数、设置、代理）按部分读取，某一部分没读到时，需要它的设置分区在原位显示失败块和「重试」，其他分区与阅读器照常可用；阅读器需要的部分没读到时，用一条带「重试」的 toast 说明（阅读器里没有对应的位置）。已经读到过的部分，之后刷新失败时保留屏幕上的内容。
 - 打开设置时，共享数据加载超过 300 ms 就显示页面轮廓（骨架），不出现整屏空白；更短的等待什么都不显示。
-- 添加订阅：先选驱动类型（当前 RSS/Atom、GitHub），再在下方输入网址；GitHub 按仓库解析并显示子源，RSS/Atom 走发现与候选流程。
+- 添加订阅：先选驱动类型（当前 RSS/Atom、GitHub、NodeSeek），再在下方输入网址或选择驱动参数；GitHub 按仓库解析并显示子源，RSS/Atom 走发现与候选流程，NodeSeek 下方用分段控件选择 RSS / 网页抓取，网页抓取再显示可选的 Cookie 输入框；NodeSeek 不显示文件夹选择，网络设置与其他驱动一样放在可折叠的「网络设置」里。
 - 反馈：结果就在眼前的不再提示；需要说一句的写在操作发生的位置（行内状态、标题下、设置项说明），数秒后恢复；toast 只用于结果不在当前画面里的情况（添加订阅成功）和没有落点的失败。
 - 打开文章即标记已读（可在设置关闭）；乐观更新 + 失败回滚。
 - 状态：加载 / 失败 / 就绪等状态用判别联合表示（`{ is: 'failed', error }`），不用多个布尔值拼凑；异步响应只有在请求仍是“最新一次”时才写回，

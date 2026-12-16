@@ -37,7 +37,7 @@
 | 空元素清理保留全部真实文本且幂等 | `src/feed/tests.rs` | `da440d0` 清理逻辑重写 |
 | 任意符号串输入下清理不 panic、不变长（线性时间另有用例） | `src/feed/tests.rs` | `da440d0` 二次方扫描 |
 | 序言中任意位置、任意长度填充、任意大小写的内部 DTD 子集都被拒绝 | `src/feed/tests.rs` | 仅扫描前 64 KiB 的绕过 |
-| 成功后的下次抓取在 [60 s, 24 h 或覆盖值] 内，自适应时不低于 5 分钟；失败退避在 [60 s, 24 h] 内 | `src/fetch/schedule.rs` | `da440d0` 抖动低于下限 |
+| 成功后的下次抓取在 [60 s, 24 h 或覆盖值] 内，自适应时不低于 1 分钟；失败退避在 [60 s, 24 h] 内 | `src/fetch/schedule.rs` | `da440d0` 抖动低于下限 |
 | `redact` 输出不含 userinfo 密码与敏感查询值 | `src/safehttp/tests.rs` | 密钥不进日志 |
 | 清洗后不残留 script、事件属性、`javascript:`、iframe / style / svg / form 等 | `src/feed/sanitize.rs` | 只渲染清洗后的 HTML |
 | 任意文本去掉注释、script、style、内联 SVG 后不变长，不含 `<` 的文本原样保留 | `src/fetch/fulltext.rs` | 全文抽取的峰值内存 |

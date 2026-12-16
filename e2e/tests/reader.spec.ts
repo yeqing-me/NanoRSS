@@ -31,6 +31,24 @@ test('the add dialog picks a driver first and validates a GitHub repository belo
   await expect(page.getByText('请输入 owner/repo 或 GitHub 仓库地址', { exact: true })).toBeVisible();
 });
 
+test('the add dialog offers NodeSeek RSS or web scraping with an optional Cookie', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.empty .btn--primary').click();
+  await page.getByRole('combobox', { name: '类型' }).click();
+  await page.getByRole('option', { name: 'NodeSeek' }).click();
+  await expect(page.getByRole('radiogroup', { name: '抓取方式' })).toBeVisible();
+  await expect(page.getByRole('radio', { name: 'RSS' })).toBeChecked();
+  await expect(page.getByLabel('Cookie（可选）')).toHaveCount(0);
+  await expect(page.getByLabel('文件夹')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '网络设置' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: '网络' })).toHaveCount(0);
+  await page.getByRole('button', { name: '网络设置' }).click();
+  await expect(page.getByRole('combobox', { name: '网络' })).toBeVisible();
+  await page.getByText('网页抓取', { exact: true }).click();
+  await expect(page.getByLabel('Cookie（可选）')).toBeVisible();
+  await expect(page.getByLabel('Cookie（可选）')).toHaveAttribute('maxlength', '8192');
+});
+
 test('an article opens with its text; the bars stay outside what scrolls', async ({ page, app }) => {
   await app.subscribe('a');
   await page.goto('/all');

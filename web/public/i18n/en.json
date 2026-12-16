@@ -548,9 +548,9 @@
  "请至少选择一个子源": "Choose at least one source",
  "登录已过期，请重新登录": "Your session has expired. Please sign in again.",
  "没有抓取：这个订阅已停用或已删除": "Not fetched: this feed is paused or was removed",
- "已重新订阅 {n} 个订阅；{skipped} 个 GitHub 仓库订阅需要在「添加订阅」中重新添加": {
-  "one": "Subscribed again to {n} feed; {skipped} GitHub repository feeds have to be added again with “Add feed”",
-  "other": "Subscribed again to {n} feeds; {skipped} GitHub repository feeds have to be added again with “Add feed”"
+ "已重新订阅 {n} 个订阅；{skipped} 个 GitHub 仓库或 NodeSeek 订阅需要在「添加订阅」中重新添加": {
+  "one": "Subscribed again to {n} feed; {skipped} GitHub or NodeSeek feeds have to be added again with “Add feed”",
+  "other": "Subscribed again to {n} feeds; {skipped} GitHub or NodeSeek feeds have to be added again with “Add feed”"
  },
  "无法加载英文界面，请稍后再试": "Couldn’t load the English interface. Please try again later.",
  "测试失败": "Test failed",
@@ -559,5 +559,11 @@
  "添加": "Add",
  "移除": "Remove",
  "域名": "Domain",
- "请输入有效的域名": "Enter a valid domain"
+ "请输入有效的域名": "Enter a valid domain",
+ "网页抓取": "Web scraping",
+ "抓取方式": "Fetch mode",
+ "Cookie（可选）": "Cookie (optional)",
+ "由 NodeSeek 驱动决定，不能修改": "Set by the NodeSeek driver; cannot be changed",
+ "Cookie 无效": "Invalid Cookie",
+ "抓取方式无效": "Invalid fetch mode"
 }

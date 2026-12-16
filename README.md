@@ -32,6 +32,7 @@ Dark theme, the phone layout, and a public page.
   Feed HTML is sanitised with an allowlist, and the app runs under a strict CSP.
 - **Named proxies.** HTTP, HTTPS, SOCKS5 and SOCKS5h. Set one global default and override it per feed. If a proxy is down, the fetch fails; it **never falls back to a direct connection**.
 - **GitHub repositories as feeds.** Type `owner/repo` to follow its Releases, Commits or Tags. An optional read-only token backfills history and tracks renames.
+- **NodeSeek as a feed.** Follow NodeSeek through its RSS feed or the post-time sorted web front page; web scraping accepts an optional encrypted Cookie for restricted posts.
 - **Full-text extraction.** Many feeds only carry a summary. Fetch the full article from its own page with one click, or turn on automatic extraction per feed. The text is sanitised like any feed HTML and kept next to the feed's own content. It goes through `safehttp` and the feed's own network route.
 - **Public page.** Pick feeds or folders and publish them at `/p/<slug>`:
   - a read-only web page with no JavaScript, where each article opens on a page of its own with previous / next links;
@@ -213,7 +214,7 @@ flowchart TD
   fail --> next
 ```
 
-The interval adapts to how often a feed actually updates (5 minutes to 24 hours) and respects `Retry-After`, `Cache-Control` and `Expires`. After repeated failures it backs off exponentially, and a feed that has been broken for a week is paused. The full design is in [`docs/design.md`](docs/design.md) (Chinese).
+The interval adapts to how often a feed actually updates (1 minute to 24 hours) and respects `Retry-After`, `Cache-Control` and `Expires`. After repeated failures it backs off exponentially, and a feed that has been broken for a week is paused. The full design is in [`docs/design.md`](docs/design.md) (Chinese).
 
 ### Proxies
 
@@ -279,6 +280,10 @@ Under **Settings → GitHub**, enter `owner/repo` or a repository URL and choose
   - a repository that turns private is removed from the public page automatically.
 
 Use a fine-grained personal access token with Repository access set to "Public repositories (read-only)" and no extra permissions. The token is stored encrypted and sent only to `api.github.com`.
+
+## NodeSeek
+
+Under **Add feed**, choose **NodeSeek** and pick **RSS** (`https://rss.nodeseek.com/`) or **Web scraping** (`https://www.nodeseek.com/?sortBy=postTime`, newest first). Web scraping can carry an optional Cookie to include restricted posts; the Cookie is stored encrypted and never returned by the API.
 
 ## Public page
 

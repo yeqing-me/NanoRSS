@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DRIVERS, githubRepo } from './drivers.ts';
 
-test('the add dialog lists RSS/Atom and GitHub drivers in order', () => {
+test('the add dialog lists RSS/Atom, GitHub and NodeSeek drivers in order', () => {
   assert.deepEqual(
     DRIVERS.map(([id, label]) => [id, label]),
     [
       ['feed', 'RSS/Atom'],
       ['github', 'GitHub'],
+      ['nodeseek', 'NodeSeek'],
     ],
   );
 });

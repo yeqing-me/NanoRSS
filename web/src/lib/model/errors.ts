@@ -59,6 +59,10 @@ export function words(e: unknown, api: ApiLike | null, tr: Tr, zh = true): Words
       return own(tr('这个地址里没有找到可以订阅的内容'));
     case 'invalid_url':
       return own(tr('网址无效'));
+    case 'invalid_cookie':
+      return own(tr('Cookie 无效'));
+    case 'invalid_mode':
+      return own(tr('抓取方式无效'));
     case 'invalid_repo':
       return own(tr('请输入 owner/repo 或 GitHub 仓库地址'));
     case 'private_repo':

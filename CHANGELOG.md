@@ -9,13 +9,16 @@ All notable changes are recorded here, in English and Chinese. Versions follow [
 ### English
 
 **Added**
+- NodeSeek subscriptions: choose the public RSS feed or web scraping of the post-time sorted front page (`?sortBy=postTime`); web scraping accepts an optional encrypted Cookie for restricted posts, fetches unseen post pages in batches, and keeps the driver URL read-only in the editor. Its add dialog hides the folder picker and uses the same collapsible network settings as the other drivers.
 - Privacy settings page with a Referer whitelist (default `i.111666.best`): images from listed hosts (including subdomains) are rendered with `referrerpolicy="origin"` so the browser sends NanoRSS's origin as Referer instead of none; stored HTML keeps `no-referrer`, and the rewrite applies to reader and public output.
-- The add-subscription dialog selects a driver first (RSS/Atom or GitHub), then shows the URL field below it; choosing GitHub validates a repository instead of auto-detecting it from feed input.
+- The add-subscription dialog selects a driver first (RSS/Atom, GitHub or NodeSeek), then shows its fields below; choosing GitHub validates a repository instead of auto-detecting it from feed input.
 
 **Changed**
+- Adaptive fetch intervals and manually set fixed intervals now have a 1-minute lower bound (previously 5 minutes).
 - Fetching no longer filters destination addresses: loopback, private, link-local and cloud metadata addresses are allowed, and the `FETCH_ALLOW_CIDRS` setting is removed. URL scheme and port checks and redirect re-validation remain.
 
 **Fixed**
+- NodeSeek feeds show their compatible default User-Agent in the subscription editor and fall back to it when the field is cleared.
 - Save bars no longer paint a white strip under the bar, and the Privacy page's save bar sits directly under its last input row.
 - In-place results (feed refreshes, saves, bulk actions) no longer fail with "Illegal invocation" in browsers: the flash timers call `setTimeout` and `clearTimeout` as globals.
 - Changing the unread retention window clears each feed's HTTP validators and body hash, so the next refresh re-evaluates entries inside the new window.
@@ -31,13 +34,16 @@ All notable changes are recorded here, in English and Chinese. Versions follow [
 ### 中文
 
 **新增**
+- 新增 NodeSeek 订阅源：可选择公开 RSS 或按帖子发布时间排序的网页抓取（`?sortBy=postTime`）；网页抓取支持可选的加密 Cookie 以查看权限帖，分批抓取未见过的新帖，编辑器中的驱动地址只读；添加对话框不显示文件夹选择，网络设置与其他驱动一样使用可折叠的「网络设置」。
 - 新增“设置 → 隐私”页面与 Referer 白名单（默认 `i.111666.best`）：命中主机（含子域）的图片在渲染时改写为 `referrerpolicy="origin"`，浏览器改为发送 NanoRSS 页面 origin 作为 Referer；存储的 HTML 仍保持 `no-referrer`，改写作用于管理端阅读器和公开页输出。
-- 「添加订阅」先选择驱动类型（RSS/Atom 或 GitHub），再在下方显示网址输入框；选择 GitHub 时按仓库地址校验，不再从普通订阅输入中自动识别。
+- 「添加订阅」先选择驱动类型（RSS/Atom、GitHub 或 NodeSeek），再在下方显示对应输入项；选择 GitHub 时按仓库地址校验，不再从普通订阅输入中自动识别。
 
 **变更**
+- 自适应抓取间隔与手动设置的固定间隔下限改为 1 分钟（此前为 5 分钟）。
 - 抓取不再过滤目标地址: 回环、私网、链路本地与云元数据地址均可访问, `FETCH_ALLOW_CIDRS` 配置项移除; URL 协议/端口校验与重定向复检保留。
 
 **修复**
+- NodeSeek 订阅编辑器中的默认 User-Agent 显示为兼容 UA，清空订阅自己的 User-Agent 时也会回到该默认值。
 - 保存栏不再在下方绘制一段白色遮挡区域；隐私页的保存栏紧跟在最后一个输入框下方。
 - 行内结果提示（刷新订阅、保存、批量操作等）不再在浏览器中报 "Illegal invocation"：提示计时器改为以全局方式调用 `setTimeout` 和 `clearTimeout`。
 - 修改未读保留天数后会清空各订阅的 HTTP 校验器与响应体哈希，下一次刷新会重新评估进入新保留窗口的条目。

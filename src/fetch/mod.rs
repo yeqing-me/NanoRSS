@@ -3,6 +3,7 @@
 
 pub mod fulltext;
 mod icon;
+mod nodeseek_web;
 pub mod schedule;
 #[cfg(test)]
 mod tests;
@@ -414,6 +415,9 @@ impl Fetcher {
         let Some(ctx) = self.store.read(move |c| load_context(c, id, now)).await? else {
             return Ok(Outcome::Skipped);
         };
+        if ctx.state.nodeseek_mode.as_deref() == Some("web") {
+            return self.fetch_nodeseek_web(&ctx, now).await;
+        }
         let state = ctx.state.clone();
 
         let result = match self.prepare(&ctx) {
@@ -545,8 +549,14 @@ impl Fetcher {
     fn prepare(&self, ctx: &Context) -> Result<(Option<ProxySpec>, Request), Failure> {
         let url = Url::parse(&ctx.state.url).map_err(|e| Failure::new(format!("invalid URL: {e}"), None))?;
         let spec = self.proxy_spec(ctx.proxy_id, ctx.proxy.as_ref()).map_err(|e| Failure::new(e, None))?;
-        // The feed's own name, else the global one, else the built-in default.
-        let ua = ctx.state.user_agent.as_deref().or(ctx.settings.user_agent.as_deref());
+        // The feed's own name, else the global one, else the built-in default; NodeSeek uses its compatible
+        // default instead of the global setting (its Cloudflare rule rejects the plain product token).
+        let nodeseek_ua = ctx.state.nodeseek_mode.is_some().then(crate::safehttp::ua::compatible);
+        let ua = if ctx.state.nodeseek_mode.is_some() {
+            ctx.state.user_agent.as_deref().or(nodeseek_ua.as_deref())
+        } else {
+            ctx.state.user_agent.as_deref().or(ctx.settings.user_agent.as_deref())
+        };
         let mut req = Request::get(url).with_user_agent(ua);
         req.headers.insert(ACCEPT, HeaderValue::from_static(ACCEPT_FEEDS));
         let validator = |v: &Option<String>| v.as_deref().and_then(|s| HeaderValue::from_str(s).ok());

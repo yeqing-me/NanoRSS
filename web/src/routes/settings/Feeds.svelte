@@ -150,7 +150,7 @@
     let first: number | null = null;
     let done = 0;
     const epoch = sessionEpoch;
-    const plain = r.feeds.filter((x) => !x.github);
+    const plain = r.feeds.filter((x) => !x.github && !x.nodeseek);
     const skipped = r.feeds.length - plain.length;
     for (const f of plain) {
       try {
@@ -166,7 +166,7 @@
       }
     }
     void data.loadCounters();
-    if (skipped) toast(tr('已重新订阅 {n} 个订阅；{skipped} 个 GitHub 仓库订阅需要在「添加订阅」中重新添加', { n: done, skipped }));
+    if (skipped) toast(tr('已重新订阅 {n} 个订阅；{skipped} 个 GitHub 仓库或 NodeSeek 订阅需要在「添加订阅」中重新添加', { n: done, skipped }));
     if (first != null) {
       if (!skipped) announce(tr('已重新订阅'));
       void focusEdit(first);

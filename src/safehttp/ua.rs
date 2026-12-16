@@ -14,6 +14,12 @@ pub fn default() -> String {
     format!("NanoRSS/{} (+{HOMEPAGE})", crate::VERSION)
 }
 
+/// A browser-compatible but still honest form for sites that refuse a bare product token (NodeSeek's
+/// Cloudflare rule accepts `Mozilla/5.0 (compatible; ...)` and challenges Chrome/Firefox claims on our TLS stack).
+pub fn compatible() -> String {
+    format!("Mozilla/5.0 (compatible; NanoRSS/{})", crate::VERSION)
+}
+
 /// A value typed by the user, trimmed. `Ok(None)`: empty, which means "not
 /// set". Only printable ASCII is accepted: no line break can end the header
 /// early, and every accepted value is a valid header value.

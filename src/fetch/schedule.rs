@@ -2,8 +2,9 @@
 
 use reqwest::header::{CACHE_CONTROL, EXPIRES, HeaderMap, RETRY_AFTER};
 
-pub const MIN_ADAPTIVE: i64 = 300;
+pub const MIN_ADAPTIVE: i64 = 60;
 pub const MAX_WAIT: i64 = 86_400;
+const MIN_FIXED: i64 = 60;
 const BACKOFF_START: i64 = 300;
 const BACKOFF_MAX: i64 = 6 * 3600;
 
@@ -21,15 +22,15 @@ pub struct Plan {
 /// spreads fetches by ±10 %.
 pub fn after_success(now: i64, plan: &Plan, jitter: f64) -> i64 {
     let target = match plan.interval_override {
-        Some(i) => i.max(60),
+        Some(i) => i.max(MIN_FIXED),
         None => plan.observed_gap.map_or(plan.default_interval, |g| (g / 2).clamp(MIN_ADAPTIVE, MAX_WAIT)),
     };
     let wait = target.max(plan.floor);
     let spread = (wait as f64 * 0.1 * jitter.clamp(-1.0, 1.0)) as i64;
     // An explicit override may exceed a day; adaptive scheduling may not.
     let cap = MAX_WAIT.max(plan.interval_override.unwrap_or(0));
-    // Jitter must not push adaptive polling below its 5-minute floor, nor any fetch below the server's floor.
-    let lo = if plan.interval_override.is_none() && plan.observed_gap.is_some() { MIN_ADAPTIVE } else { 60 };
+    // Jitter must not push adaptive polling below its 1-minute floor, nor any fetch below the server's floor.
+    let lo = if plan.interval_override.is_none() && plan.observed_gap.is_some() { MIN_ADAPTIVE } else { MIN_FIXED };
     let lo = lo.max(plan.floor.min(cap));
     now.saturating_add(wait.saturating_add(spread).clamp(lo, cap))
 }
@@ -97,9 +98,11 @@ mod tests {
         assert_eq!(after_success(NOW, &plan(), -1.0), NOW + 3240);
         // Adaptive: half the observed gap, clamped.
         assert_eq!(after_success(NOW, &Plan { observed_gap: Some(1200), ..plan() }, 0.0), NOW + 600);
-        assert_eq!(after_success(NOW, &Plan { observed_gap: Some(60), ..plan() }, 0.0), NOW + 300);
-        assert_eq!(after_success(NOW, &Plan { observed_gap: Some(60), ..plan() }, -1.0), NOW + 300);
+        assert_eq!(after_success(NOW, &Plan { observed_gap: Some(60), ..plan() }, 0.0), NOW + 60);
+        assert_eq!(after_success(NOW, &Plan { observed_gap: Some(60), ..plan() }, -1.0), NOW + 60);
         assert_eq!(after_success(NOW, &Plan { observed_gap: Some(10 * 86_400), ..plan() }, 0.0), NOW + 86_400);
+        assert_eq!(after_success(NOW, &Plan { interval_override: Some(1), ..plan() }, 0.0), NOW + 60);
+        assert_eq!(after_success(NOW, &Plan { interval_override: Some(1), ..plan() }, -1.0), NOW + 60);
         // Override beats adaptive; floor beats both; overrides may exceed a day.
         assert_eq!(
             after_success(NOW, &Plan { interval_override: Some(900), observed_gap: Some(100_000), ..plan() }, 0.0),
@@ -111,7 +114,7 @@ mod tests {
     }
 
     /// An absurd observed gap (or one that would overflow when spread) still gives an adaptive wait in
-    /// [5 min, 24 h].
+    /// [1 min, 24 h].
     #[test]
     fn huge_gaps_do_not_overflow() {
         for gap in [i64::MAX / 4, i64::MAX / 2, i64::MAX] {
@@ -134,7 +137,7 @@ mod tests {
     proptest::proptest! {
         /// After a success the next fetch is at least a minute away and at
         /// most a day (or the explicit override); adaptive waits stay at or
-        /// above 5 minutes whatever the jitter (fixed in da440d0).
+        /// above 1 minute whatever the jitter.
         #[test]
         fn success_waits_stay_in_bounds(
             gap in proptest::option::of(0i64..10_000_000),

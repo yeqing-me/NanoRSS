@@ -98,6 +98,8 @@ pub struct FeedInfo {
     pub created_at: i64,
     /// Repository and sub-source for `kind = "github"`.
     pub github: Option<GithubRef>,
+    /// NodeSeek source mode and whether a sealed Cookie is stored.
+    pub nodeseek: Option<NodeseekRef>,
     /// When the stored site icon was fetched (its version, for the icon URL); `None`: no icon.
     pub icon: Option<i64>,
     /// Fetch the full text of every new entry from the article's own page.
@@ -184,6 +186,12 @@ pub struct GithubRef {
     pub private: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NodeseekRef {
+    pub mode: String,
+    pub has_cookie: bool,
+}
+
 const INFO_SELECT: &str = "SELECT id, kind, url, site_url, COALESCE(user_title, title), title, user_title, description,
         folder_id, proxy_mode, proxy_id, enabled, interval_override, next_fetch_at, last_fetched_at,
         last_success_at, error_count, last_error, paused_reason, redirect_to, created_at,
@@ -191,10 +199,12 @@ const INFO_SELECT: &str = "SELECT id, kind, url, site_url, COALESCE(user_title, 
                             'private', json(CASE r.is_private WHEN 0 THEN 'false' ELSE 'true' END))
          FROM github_sources s JOIN github_repos r ON r.id = s.repo_id WHERE s.feed_id = feeds.id),
         (SELECT i.checked_at FROM feed_icons i WHERE i.feed_id = feeds.id AND i.data IS NOT NULL), fulltext,
-        user_agent
+        user_agent, nodeseek_mode, cookie_enc IS NOT NULL
      FROM feeds";
 
 fn info(r: &rusqlite::Row<'_>) -> rusqlite::Result<FeedInfo> {
+    let nodeseek_mode: Option<String> = r.get(25)?;
+    let has_cookie: bool = r.get(26)?;
     let mut info = FeedInfo {
         id: r.get(0)?,
         kind: r.get(1)?,
@@ -218,6 +228,7 @@ fn info(r: &rusqlite::Row<'_>) -> rusqlite::Result<FeedInfo> {
         redirect_to: r.get(19)?,
         created_at: r.get(20)?,
         github: r.get::<_, Option<String>>(21)?.and_then(|j| serde_json::from_str(&j).ok()),
+        nodeseek: nodeseek_mode.map(|mode| NodeseekRef { mode, has_cookie }),
         icon: r.get(22)?,
         fulltext: r.get(23)?,
         user_agent: r.get(24)?,
@@ -462,6 +473,10 @@ pub struct FetchState {
     pub user_agent: Option<String>,
     /// Configuration revision this state was read at; results are only recorded while it is still current.
     pub config_rev: i64,
+    /// `rss` or `web` for NodeSeek subscriptions; `None` for ordinary feeds.
+    pub nodeseek_mode: Option<String>,
+    /// Sealed Cookie for NodeSeek web scraping (`feeds.cookie_enc`).
+    pub cookie_enc: Option<Vec<u8>>,
 }
 
 pub fn fetch_state(conn: &Connection, id: i64) -> anyhow::Result<Option<FetchState>> {
@@ -469,7 +484,7 @@ pub fn fetch_state(conn: &Connection, id: i64) -> anyhow::Result<Option<FetchSta
         .query_row(
             "SELECT id, url, etag, last_modified, proxy_mode, proxy_id, interval_override, ttl_floor,
                     config_rev, error_count, last_success_at, created_at, redirect_to, redirect_count,
-                    kind, body_hash, user_agent
+                    kind, body_hash, user_agent, nodeseek_mode, cookie_enc
              FROM feeds WHERE id = ?1 AND enabled = 1",
             [id],
             |r| {
@@ -491,6 +506,8 @@ pub fn fetch_state(conn: &Connection, id: i64) -> anyhow::Result<Option<FetchSta
                     kind: r.get(14)?,
                     body_hash: r.get(15)?,
                     user_agent: r.get(16)?,
+                    nodeseek_mode: r.get(17)?,
+                    cookie_enc: r.get(18)?,
                 })
             },
         )

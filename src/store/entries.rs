@@ -1,6 +1,7 @@
 //! Entry upserts (docs/design.md §4.3).
 
 use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::HashSet;
 
 use super::feeds::ProxyMode;
 
@@ -73,6 +74,18 @@ pub struct Unchanged {
     pub dedupe_key: String,
     pub published_at: Option<i64>,
     pub source_hash: [u8; 32],
+}
+
+/// Every dedupe key the feed already has: stored entries and tombstones. Used by the NodeSeek web driver to
+/// skip posts whose pages it has already fetched or decided to forget.
+pub fn seen_keys(conn: &Connection, feed_id: i64) -> anyhow::Result<HashSet<String>> {
+    let mut st = conn.prepare_cached(
+        "SELECT dedupe_key FROM entries WHERE feed_id = ?1
+         UNION
+         SELECT dedupe_key FROM entry_tombstones WHERE feed_id = ?1",
+    )?;
+    let rows = st.query_map([feed_id], |r| r.get::<_, String>(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// `source_hash` of a feed's stored entries by dedupe key (see `feed::Known`).

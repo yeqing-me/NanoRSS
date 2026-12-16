@@ -85,6 +85,7 @@ test('a deleted folder, proxy or feed is forgotten by the forms that waited, so 
     user_agent: null,
     referrer_whitelist: [],
     default_user_agent: 'NanoRSS',
+    nodeseek_user_agent: 'Mozilla/5.0 (compatible; NanoRSS)',
   });
   drafts.keep('general', { ...saved, proxy: '4', page_size: 20 });
   // another proxy goes: the waiting choice stays

@@ -157,13 +157,13 @@ export const intervalFixed = (form: Pick<FeedForm, 'interval'>): boolean => form
 
 /** Switching between adaptive and fixed: a fixed interval starts from the default one (seconds), in minutes. */
 export const intervalFor = (fixed: boolean, defaultSeconds: number | undefined): number | null =>
-  fixed ? Math.max(5, Math.round((defaultSeconds ?? 3600) / 60)) : null;
+  fixed ? Math.max(1, Math.round((defaultSeconds ?? 3600) / 60)) : null;
 
 /** The form as it is sent: the address and the User-Agent without the spaces around them. */
 export const trimmed = (form: FeedForm): FeedForm => ({ ...form, url: form.url.trim(), ua: form.ua.trim() });
 
-/** The address was changed. A GitHub feed's address is the repository's and never is. */
-export const moved = (sent: FeedForm, was: Feed): boolean => !was.github && sent.url !== was.url;
+/** The address was changed. A GitHub feed's address is the repository's and a NodeSeek feed's is the driver's. */
+export const moved = (sent: FeedForm, was: Feed): boolean => !was.github && !was.nodeseek && sent.url !== was.url;
 
 /**
  * The body of `PATCH /feeds/{id}` for a trimmed form: only what differs from `was`. A field the user did not touch is
@@ -196,9 +196,9 @@ export const refetches = (sent: FeedForm, was: Feed): boolean =>
 /** Whether to follow the fetch a save started: the server says so when it can, else it is worked out from the form. */
 export const followsSave = (saved: Pick<Feed, 'refetch_scheduled'>, sent: FeedForm, was: Feed): boolean => saved.refetch_scheduled ?? refetches(sent, was);
 
-/** What a test fetch tries: the form's address (a GitHub feed keeps its own), network and User-Agent. Nothing is saved. */
+/** What a test fetch tries: the form's address (a GitHub or NodeSeek feed keeps its own), network and User-Agent. Nothing is saved. */
 export const testBody = (form: FeedForm, f: Feed): Record<string, unknown> => ({
-  ...(f.github ? {} : { url: form.url.trim() }),
+  ...(f.github || f.nodeseek ? {} : { url: form.url.trim() }),
   ...network(form.net),
   user_agent: form.ua.trim() || null,
 });

@@ -291,7 +291,7 @@ pub async fn create_feed(
 /// The first fetch of a new subscription, owned by the request that added it (the feed is held away from the
 /// scheduler, see [`store_feeds::FIRST_FETCH_HOLD`]). Anything but a feed that answered removes the subscription
 /// again; `Ok(Err(_))` says why.
-async fn first_fetch(fetcher: &Fetcher, store: &Store, id: i64) -> anyhow::Result<Result<(), String>> {
+pub(super) async fn first_fetch(fetcher: &Fetcher, store: &Store, id: i64) -> anyhow::Result<Result<(), String>> {
     let why = match fetcher.refresh(id).await {
         Ok(Outcome::Updated(_) | Outcome::NotModified) => return Ok(Ok(())),
         Ok(Outcome::Failed(msg)) => msg,
@@ -509,9 +509,15 @@ pub async fn update_feed(
     let info = s
         .store
         .write(move |tx| {
+            let mut changes = changes;
+            if changes.user_agent == Some(None)
+                && store_feeds::get(tx, id)?.is_some_and(|current| current.nodeseek.is_some())
+            {
+                changes.user_agent = Some(Some(ua::compatible()));
+            }
             if let Some(url) = &changes.url {
                 let Some(current) = store_feeds::get(tx, id)? else { return Ok(Err(ApiError::not_found())) };
-                if current.kind != "feed" && current.url != *url {
+                if (current.kind != "feed" || current.nodeseek.is_some()) && current.url != *url {
                     return Ok(Err(ApiError::invalid(
                         "url_fixed",
                         "the address of this subscription cannot be changed",
@@ -646,7 +652,12 @@ pub async fn test_feed(
     let url = feed_url(body.url.as_deref().unwrap_or(&feed.url), s.fetcher.http())
         .map_err(|m| ApiError::invalid("invalid_url", m))?;
     let (mode, proxy_id) = probe.unwrap_or((feed.proxy_mode, feed.proxy_id));
-    let user_agent = own.unwrap_or(feed.user_agent).or(global).unwrap_or_else(ua::default);
+    let fallback = if feed.nodeseek.is_some() { ua::compatible() } else { global.unwrap_or_else(ua::default) };
+    let user_agent = match own {
+        Some(Some(value)) => value,
+        Some(None) => fallback,
+        None => feed.user_agent.unwrap_or(fallback),
+    };
 
     let mut req = safehttp::Request::get(url).with_user_agent(Some(user_agent.as_str()));
     req.headers.insert(header::ACCEPT, HeaderValue::from_static(crate::fetch::ACCEPT_FEEDS));

@@ -43,7 +43,7 @@ impl Default for Settings {
     }
 }
 
-pub const INTERVAL_RANGE: (i64, i64) = (300, 86_400);
+pub const INTERVAL_RANGE: (i64, i64) = (60, 86_400);
 pub const RETAIN_RANGE: (i64, i64) = (1, 3650);
 pub const TOMBSTONE_RANGE: (i64, i64) = (30, 3650);
 pub const PAGE_SIZE_RANGE: (i64, i64) = (10, 100);

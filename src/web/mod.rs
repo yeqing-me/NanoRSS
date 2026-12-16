@@ -7,6 +7,7 @@ mod auth;
 mod collections;
 mod feeds;
 mod github;
+mod nodeseek;
 mod public;
 mod reading;
 mod security;
@@ -155,6 +156,7 @@ pub fn router(state: AppState) -> Router {
         .route("/proxies/{id}/test", post(admin::test_proxy))
         .route("/github/token", get(github::get_token).put(github::put_token).delete(github::delete_token))
         .route("/github/repos", post(github::add_repo))
+        .route("/nodeseek/feeds", post(nodeseek::add_feed))
         .route("/collections", get(collections::list).post(collections::create))
         .route("/collections/{id}", get(collections::get).patch(collections::update).delete(collections::delete))
         .route("/settings", get(admin::get_settings).patch(admin::update_settings))

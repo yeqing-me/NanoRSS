@@ -176,7 +176,7 @@
       <Field
         id="ef-url"
         label={tr('订阅地址')}
-        hint={f.github ? tr('由 GitHub 仓库决定，不能修改') : tr('修改后会立即重新抓取，已有文章保留')}
+        hint={f.github ? tr('由 GitHub 仓库决定，不能修改') : f.nodeseek ? tr('由 NodeSeek 驱动决定，不能修改') : tr('修改后会立即重新抓取，已有文章保留')}
         error={v.errors['ef-url']}
       >
         <input
@@ -187,7 +187,7 @@
           inputmode="url"
           maxlength="8192"
           required
-          readonly={!!f.github}
+          readonly={!!f.github || !!f.nodeseek}
           autocorrect="off"
           autocapitalize="none"
           spellcheck="false"
@@ -218,7 +218,7 @@
         <NumInput
           id="ef-interval"
           unit={tr('分钟')}
-          min="5"
+          min="1"
           max="1440"
           required={fixed}
           disabled={!fixed}
@@ -244,7 +244,7 @@
       </Field>
       {#if data.settings}
         <p class="formgrid__note">
-          <Rich text={tr('默认设置：{ua}')}><code>{data.settings.user_agent ?? data.settings.default_user_agent}</code></Rich>
+          <Rich text={tr('默认设置：{ua}')}><code>{f.nodeseek ? data.settings.nodeseek_user_agent : (data.settings.user_agent ?? data.settings.default_user_agent)}</code></Rich>
         </p>
       {/if}
     </div>
@@ -254,7 +254,7 @@
       ><span class="check__label">{tr('启用抓取')}</span>{#if !f.enabled}<span class="check__hint">{tr('恢复启用会清除自动暂停并立即抓取')}</span>{/if}</span
     ></label
   >
-  {#if !f.github}
+  {#if !f.github && f.nodeseek?.mode !== 'web'}
     <label class="check"
       ><input type="checkbox" role="switch" class="switch" name="fulltext" bind:checked={ed.fulltext} /><span class="check__text"
         ><span class="check__label">{tr('自动抓取全文')}</span><span class="check__hint"
@@ -264,6 +264,7 @@
     >
   {/if}
   <!-- try the form once before saving; the result has two lines of room from the start, so nothing below moves -->
+  {#if f.nodeseek?.mode !== 'web'}
   <div class="formtest">
     <button
       type="button"
@@ -282,6 +283,7 @@
       {/if}
     </p>
   </div>
+  {/if}
   {#if arm.is(key)}
     <!-- armed, the whole action row becomes the one question; Save and Cancel come back when it is answered -->
     <div

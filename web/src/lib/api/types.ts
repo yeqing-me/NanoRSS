@@ -42,6 +42,8 @@ export interface Feed {
   redirect_to: string | null;
   created_at: number;
   github: GithubRef | null;
+  /** NodeSeek source mode and whether a sealed Cookie is stored. */
+  nodeseek: NodeseekRef | null;
   /** Version of the stored site icon (see ui/FeedIcon.svelte); null: none. */
   icon: number | null;
   /** Fetch the full text of every new entry from the article's own page. */
@@ -69,6 +71,11 @@ export interface GithubRef {
   kind: GithubKind;
   branch: string | null;
   private: boolean;
+}
+
+export interface NodeseekRef {
+  mode: 'rss' | 'web';
+  has_cookie: boolean;
 }
 
 export interface GithubToken {
@@ -166,6 +173,8 @@ export interface Settings {
   referrer_whitelist: string[];
   /** What is sent while `user_agent` is null. Read-only: a PATCH must not name it. */
   default_user_agent: string;
+  /** What NodeSeek feeds send when their own `user_agent` is null. Read-only. */
+  nodeseek_user_agent: string;
 }
 
 /** One fetch of a feed with settings to try; nothing is saved. */

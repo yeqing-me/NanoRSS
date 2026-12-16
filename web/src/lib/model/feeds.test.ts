@@ -128,6 +128,7 @@ const stored = (over: Partial<Feed> = {}): Feed => ({
   redirect_to: null,
   created_at: 0,
   github: null,
+  nodeseek: null,
   icon: null,
   fulltext: false,
   user_agent: null,
@@ -195,6 +196,14 @@ test('a GitHub feed never sends an address, in a save or in a test fetch', () =>
   assert.equal('url' in testBody(sent, was), false);
 });
 
+test('a NodeSeek feed keeps its driver URL in a save and a test fetch', () => {
+  const was = stored({ url: 'https://www.nodeseek.com/?sortBy=postTime', nodeseek: { mode: 'web', has_cookie: true } });
+  const sent = trimmed({ ...feedForm(was), url: 'https://elsewhere.test/feed' });
+  assert.equal(moved(sent, was), false);
+  assert.equal('url' in feedPatch(sent, was), false);
+  assert.equal('url' in testBody(sent, was), false);
+});
+
 test('a save the server answers with a fetch is followed: a new address, route or User-Agent, or a resumed feed', () => {
   const was = stored({ enabled: false });
   const form = feedForm(was);
@@ -254,7 +263,7 @@ test('interval: adaptive is an empty box, never "every 0 minutes"; a fixed one s
   assert.equal(intervalFor(true, 1800), 30);
   assert.equal(intervalFor(true, undefined), 60);
   // never below the smallest interval the box accepts
-  assert.equal(intervalFor(true, 60), 5);
+  assert.equal(intervalFor(true, 60), 1);
   assert.equal(intervalFor(false, 1800), null);
   // adaptive is sent as no override
   const fixed = stored({ interval_override: 5400 });

@@ -16,6 +16,7 @@ const stored: Settings = {
   user_agent: null,
   referrer_whitelist: ['img.example.com'],
   default_user_agent: 'NanoRSS/0.1',
+  nodeseek_user_agent: 'Mozilla/5.0 (compatible; NanoRSS/0.1)',
 };
 
 test('the form shows minutes, the proxy as a choice and an unset User-Agent as empty', () => {
@@ -25,6 +26,7 @@ test('the form shows minutes, the proxy as a choice and an unset User-Agent as e
   assert.equal(f.user_agent, '');
   assert.equal(settingsForm({ ...stored, default_proxy_id: null }).proxy, '');
   assert.equal('default_user_agent' in f, false);
+  assert.equal('nodeseek_user_agent' in f, false);
   assert.equal('referrer_whitelist' in f, false);
 });
 
@@ -48,6 +50,6 @@ test('saving sends seconds, the proxy id and null for an empty User-Agent; never
   assert.equal('referrer_whitelist' in sent, false);
   assert.equal('proxy' in sent, false);
   // unchanged settings go back as they came
-  const { default_user_agent: _, referrer_whitelist: __, ...same } = stored;
+  const { default_user_agent: _, nodeseek_user_agent: ___, referrer_whitelist: __, ...same } = stored;
   assert.deepEqual(settingsPatch(settingsForm(stored)), same);
 });

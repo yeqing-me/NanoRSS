@@ -16,6 +16,7 @@ const stored: Settings = {
   user_agent: null,
   referrer_whitelist: ['img.example.com'],
   default_user_agent: 'NanoRSS/0.1',
+  nodeseek_user_agent: 'Mozilla/5.0 (compatible; NanoRSS/0.1)',
 };
 
 test('the form is a copy of the saved hosts', () => {

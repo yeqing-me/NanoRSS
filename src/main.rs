@@ -8,6 +8,7 @@ mod config;
 mod feed;
 mod fetch;
 mod github;
+mod nodeseek;
 mod opml;
 mod public;
 mod safehttp;

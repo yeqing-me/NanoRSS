@@ -7,19 +7,19 @@ import type { Settings } from '../api/types';
  * User-Agent that is not set. It has no `default_proxy_id` on purpose: a form is not `Settings`, so it cannot be
  * turned into a form a second time (that divided the interval by 60 again when a change was discarded).
  */
-export type SettingsForm = Omit<Settings, 'default_proxy_id' | 'default_user_agent' | 'user_agent' | 'referrer_whitelist'> & {
+export type SettingsForm = Omit<Settings, 'default_proxy_id' | 'default_user_agent' | 'nodeseek_user_agent' | 'user_agent' | 'referrer_whitelist'> & {
   proxy: string;
   user_agent: string;
 };
 
 export function settingsForm(s: Settings): SettingsForm {
-  // `default_user_agent` is the server's to say: it is shown, never sent; the whitelist belongs to the Privacy page
-  const { default_proxy_id, default_user_agent: _, referrer_whitelist: __, ...rest } = s;
+  // `default_user_agent` and `nodeseek_user_agent` are the server's to say: shown, never sent; the whitelist belongs to the Privacy page
+  const { default_proxy_id, default_user_agent: _, nodeseek_user_agent: ___, referrer_whitelist: __, ...rest } = s;
   return { ...rest, default_interval: s.default_interval / 60, proxy: default_proxy_id ? String(default_proxy_id) : '', user_agent: s.user_agent ?? '' };
 }
 
 /** The body of `PATCH /settings`. */
-export function settingsPatch(f: SettingsForm): Omit<Settings, 'default_user_agent' | 'referrer_whitelist'> {
+export function settingsPatch(f: SettingsForm): Omit<Settings, 'default_user_agent' | 'nodeseek_user_agent' | 'referrer_whitelist'> {
   const { proxy, ...rest } = f;
   return {
     ...rest,

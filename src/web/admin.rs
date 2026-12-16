@@ -243,11 +243,13 @@ pub struct SettingsView {
     settings: Settings,
     /// What is sent while `user_agent` is `null`. Read-only: a PATCH that names it is refused.
     default_user_agent: String,
+    /// What NodeSeek feeds send when their own `user_agent` is `null`. Read-only.
+    nodeseek_user_agent: String,
 }
 
 impl From<Settings> for SettingsView {
     fn from(settings: Settings) -> Self {
-        Self { settings, default_user_agent: safehttp::ua::default() }
+        Self { settings, default_user_agent: safehttp::ua::default(), nodeseek_user_agent: safehttp::ua::compatible() }
     }
 }
 

@@ -23,6 +23,8 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "json
 base64 = "0.23.1"
 # Readability-style article extraction for the full-text feature (docs/design.md §5.7). Shares html5ever with ammonia.
 dom_smoothie = { version = "0.20.0", default-features = false }
+# Already in the tree via dom_smoothie; the NodeSeek driver queries its HTML with it.
+dom_query = "0.30.0"
 feed-rs = "3.1"
 httpdate = "1.0.3"
 # Already in the tree via feed-rs; OPML import/export.

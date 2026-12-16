@@ -149,7 +149,7 @@
   </Group>
   <Group title={tr('抓取')}>
     <Srow id="g-interval" label={tr('默认抓取间隔')} hint={tr('实际间隔会按订阅更新频率自适应')} error={v.errors['g-interval']}>
-      <NumInput id="g-interval" unit={tr('分钟')} min="5" max="1440" required bind:value={s.default_interval} />
+      <NumInput id="g-interval" unit={tr('分钟')} min="1" max="1440" required bind:value={s.default_interval} />
     </Srow>
     <Srow id="g-proxy" label={tr('默认网络')} hint={tr('订阅的网络为「跟随默认设置」时使用')}>
       <Dropdown id="g-proxy" options={proxyOpts} bind:value={s.proxy} />

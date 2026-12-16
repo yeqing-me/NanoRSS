@@ -32,6 +32,7 @@
   Feed HTML 用 allowlist 严格清洗，页面启用严格 CSP。
 - **命名代理**：HTTP / HTTPS / SOCKS5 / SOCKS5h，可设全局默认，也可每个订阅单独选择。代理不可用时抓取直接失败，**绝不回退直连**。
 - **GitHub 仓库源**：输入 `owner/repo` 即可订阅 Releases / Commits / Tags；可选一个只读 Token，用于回填历史和同步仓库改名。
+- **NodeSeek 订阅源**：通过 RSS 或按发布时间排序的网页首页订阅 NodeSeek；网页抓取可选携带加密存储的 Cookie 以查看权限帖。
 - **全文抽取**：很多订阅只给摘要。点一下就从文章自己的网页取回全文，也可以按订阅开启自动抽取。正文与 Feed HTML 一样严格清洗，并和 Feed 自带的内容并存；请求经 `safehttp`，走该订阅自己的网络线路。
 - **公开页面**：挑选订阅或文件夹，在 `/p/<地址>` 发布：
   - 只读网页（零 JavaScript），每篇文章有自己的阅读页，带上一篇 / 下一篇；
@@ -213,7 +214,7 @@ flowchart TD
   fail --> next
 ```
 
-抓取间隔按订阅的实际更新频率自适应（5 分钟到 24 小时），并遵守 `Retry-After`、`Cache-Control` 和 `Expires`。连续失败会指数退避，持续失败一周的订阅会自动暂停。完整设计见 [`docs/design.md`](docs/design.md)。
+抓取间隔按订阅的实际更新频率自适应（1 分钟到 24 小时），并遵守 `Retry-After`、`Cache-Control` 和 `Expires`。连续失败会指数退避，持续失败一周的订阅会自动暂停。完整设计见 [`docs/design.md`](docs/design.md)。
 
 ### 代理
 
@@ -279,6 +280,10 @@ flowchart LR
   - 仓库变为私有时，自动从公开页面中移除。
 
 Token 建议使用 fine-grained personal access token：Repository access 选 “Public repositories (read-only)”，不授予任何额外权限。Token 加密存储，只会发送给 `api.github.com`。
+
+## NodeSeek
+
+在「添加订阅」中选择 **NodeSeek**，再选择 **RSS**（`https://rss.nodeseek.com/`）或 **网页抓取**（`https://www.nodeseek.com/?sortBy=postTime`，按帖子发布时间排序）。网页抓取可选填写 Cookie 以查看权限帖；Cookie 加密存储，API 不会返回其内容。
 
 ## 公开页面
 

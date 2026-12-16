@@ -916,6 +916,7 @@ impl Api {
 async fn user_agent_built_in_global_and_per_feed() {
     let api = Api::new().await;
     let built_in = format!("NanoRSS/{} (+https://github.com/DejavuMoe/NanoRSS)", crate::VERSION);
+    let nodeseek_ua = format!("Mozilla/5.0 (compatible; NanoRSS/{})", crate::VERSION);
     let item = format!(
         "<item><title>one</title><guid>one</guid><link>{}</link><description>short</description></item>",
         api.url("/posts/one")
@@ -932,6 +933,7 @@ async fn user_agent_built_in_global_and_per_feed() {
     let settings = api.get("/settings").await.body;
     assert!(settings["user_agent"].is_null());
     assert_eq!(settings["default_user_agent"], built_in);
+    assert_eq!(settings["nodeseek_user_agent"], nodeseek_ua);
     // What is built in cannot be set.
     assert!(api.patch("/settings", json!({"default_user_agent": "x"})).await.status.is_client_error());
 
@@ -1658,6 +1660,20 @@ async fn a_subscription_can_start_with_its_settings() {
 }
 
 #[tokio::test]
+async fn fixed_interval_accepts_one_minute_and_rejects_less() {
+    let api = Api::new().await;
+    api.serve("/f", rss("F", &["a"]));
+    let r = api.post("/feeds", json!({"url": api.url("/f"), "interval": 59})).await;
+    assert_eq!(r.code(), "out_of_range");
+    let r = api.post("/feeds", json!({"url": api.url("/f"), "interval": 60})).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    assert_eq!(r.body["interval_override"], 60);
+    let id = r.body["id"].as_i64().unwrap();
+    let r = api.patch(&format!("/feeds/{id}"), json!({"interval": 59})).await;
+    assert_eq!(r.code(), "out_of_range");
+}
+
+#[tokio::test]
 async fn feed_edits_report_and_keep_the_schedule() {
     let api = Api::new().await;
     let a = api.subscribe("/a.xml", &["a"]).await;
@@ -1850,6 +1866,48 @@ async fn entries_scope_with_feed_and_folder_is_their_intersection() {
         .post("/entries/mark-read", json!({"scope": {"view": "unread", "feed_id": null, "folder_id": folder}}))
         .await;
     assert_eq!(r.body["marked"], 1, "{:?}", r.body);
+}
+
+#[tokio::test]
+async fn nodeseek_validates_input_and_keeps_its_driver_url_fixed() {
+    let api = Api::new().await;
+    for (body, code) in [
+        (json!({"mode": "other"}), "invalid_mode"),
+        (json!({"mode": "web", "cookie": "bad\nX: 1"}), "invalid_cookie"),
+        (json!({"mode": "rss", "cookie": "a=1"}), "invalid_cookie"),
+        (json!({"mode": "web", "cookie": "x".repeat(8193)}), "invalid_cookie"),
+    ] {
+        let r = api.post("/nodeseek/feeds", body.clone()).await;
+        assert_eq!(r.code(), code, "{body}");
+    }
+    let now = crate::store::now();
+    let id = api
+        .state
+        .inner
+        .store
+        .write(move |tx| {
+            tx.execute(
+                "INSERT INTO feeds (kind, url, title, next_fetch_at, created_at, updated_at, nodeseek_mode, cookie_enc)
+                 VALUES ('feed', 'https://www.nodeseek.com/?sortBy=postTime', 'NodeSeek', ?1, ?1, ?1, 'web', x'01')",
+                [now],
+            )?;
+            Ok(tx.last_insert_rowid())
+        })
+        .await
+        .unwrap();
+    let feed = api.get(&format!("/feeds/{id}")).await;
+    assert_eq!(feed.body["nodeseek"], json!({"mode": "web", "has_cookie": true}));
+    assert_eq!(feed.body["url"], "https://www.nodeseek.com/?sortBy=postTime");
+    let r = api.patch(&format!("/feeds/{id}"), json!({"url": api.url("/other")})).await;
+    assert_eq!(r.code(), "url_fixed");
+    let r = api.patch(&format!("/feeds/{id}"), json!({"title": "Mine"})).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["title"], "Mine");
+    let compatible = format!("Mozilla/5.0 (compatible; NanoRSS/{})", crate::VERSION);
+    let r = api.patch(&format!("/feeds/{id}"), json!({"user_agent": "Own/1.0"})).await;
+    assert_eq!(r.body["user_agent"], "Own/1.0", "{:?}", r.body);
+    let r = api.patch(&format!("/feeds/{id}"), json!({"user_agent": null})).await;
+    assert_eq!(r.body["user_agent"], compatible, "{:?}", r.body);
 }
 
 #[tokio::test]

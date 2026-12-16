@@ -11,8 +11,8 @@ test('an internal error is said in Chinese, the server words kept as a detail', 
 });
 
 test('an unknown code with an English message leads in Chinese, its own words only in brackets after it', () => {
-  assert.deepEqual(say(api('out_of_range', 'interval must be between 300 and 86400 seconds')), {
-    text: '请求没有成功（interval must be between 300 and 86400 seconds）',
+  assert.deepEqual(say(api('out_of_range', 'interval must be between 60 and 86400 seconds')), {
+    text: '请求没有成功（interval must be between 60 and 86400 seconds）',
     detail: null,
   });
 });
