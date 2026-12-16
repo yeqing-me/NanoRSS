@@ -21,6 +21,8 @@ pub struct Settings {
     pub fetch_favicons: bool,
     /// `User-Agent` of outbound requests; `None` = the built-in one. A feed may name its own.
     pub user_agent: Option<String>,
+    /// Image hosts whose images send the page origin as Referer instead of none (`docs/design.md` §5.5).
+    pub referrer_whitelist: Vec<String>,
 }
 
 impl Default for Settings {
@@ -36,6 +38,7 @@ impl Default for Settings {
             page_size: 50,
             fetch_favicons: true,
             user_agent: None,
+            referrer_whitelist: vec!["i.111666.best".to_owned()],
         }
     }
 }
@@ -76,6 +79,12 @@ impl Settings {
                         .flatten()
                         .and_then(|ua| crate::safehttp::ua::clean(&ua).ok().flatten());
                 }
+                // Stored already checked; entries that no longer pass are dropped, malformed keeps the default.
+                "referrer_whitelist" => {
+                    if let Ok(list) = serde_json::from_str::<Vec<String>>(&raw) {
+                        s.referrer_whitelist = crate::feed::referrer::load_list(&list);
+                    }
+                }
                 _ => {}
             }
         }
@@ -106,6 +115,7 @@ pub struct Patch {
     pub fetch_favicons: Option<bool>,
     #[serde(default, deserialize_with = "crate::store::double_option")]
     pub user_agent: Option<Option<String>>,
+    pub referrer_whitelist: Option<Vec<String>>,
 }
 
 impl Patch {
@@ -141,7 +151,8 @@ impl Patch {
             mark_read_on_open,
             page_size,
             fetch_favicons,
-            user_agent
+            user_agent,
+            referrer_whitelist
         );
         Ok(())
     }
@@ -192,6 +203,16 @@ mod tests {
         let p: Patch = serde_json::from_str(r#"{"user_agent": null}"#).unwrap();
         p.apply(&c).unwrap();
         assert_eq!(Settings::load(&c).unwrap().user_agent, None);
+
+        let p: Patch =
+            serde_json::from_str(r#"{"referrer_whitelist": ["Img.Example.COM", "img.example.com"]}"#).unwrap();
+        p.apply(&c).unwrap();
+        assert_eq!(Settings::load(&c).unwrap().referrer_whitelist, vec!["img.example.com"]);
+        set(&c, "referrer_whitelist", &["a.test", "bad host", "a.test"]).unwrap();
+        assert_eq!(Settings::load(&c).unwrap().referrer_whitelist, vec!["a.test"]);
+        set(&c, "referrer_whitelist", &"{").unwrap();
+        assert_eq!(Settings::load(&c).unwrap().referrer_whitelist, vec!["i.111666.best"]);
+        assert_eq!(Settings::default().referrer_whitelist, vec!["i.111666.best"]);
     }
 
     #[test]
@@ -213,6 +234,7 @@ mod tests {
         raw("keyboard_shortcuts", "false");
         raw("default_proxy_id", "7");
         raw("user_agent", "42");
+        raw("referrer_whitelist", "\"not a list\"");
         raw("unrelated", "1");
         let s = Settings::load(&c).unwrap();
         let d = Settings::default();
@@ -223,6 +245,7 @@ mod tests {
         assert!(!s.keyboard_shortcuts);
         assert_eq!(s.default_proxy_id, Some(7));
         assert_eq!(s.user_agent, None);
+        assert_eq!(s.referrer_whitelist, vec!["i.111666.best"]);
         raw("default_proxy_id", "null");
         assert_eq!(Settings::load(&c).unwrap().default_proxy_id, None);
     }

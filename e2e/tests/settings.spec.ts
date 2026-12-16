@@ -99,6 +99,37 @@ test('unsaved settings wait while another section is used, and the navigation sa
   expect(await asksBeforeLeaving(page)).toBe(false);
 });
 
+test('the privacy page edits the Referer whitelist as a list', async ({ page }) => {
+  await page.goto('/settings/proxies');
+  await page.locator('a.navitem[href="/settings/privacy"]').click();
+  await expect(page.getByRole('heading', { name: '隐私' })).toBeVisible();
+  const hosts = page.getByLabel('域名');
+  await expect(hosts).toHaveCount(1);
+  await expect(hosts.nth(0)).toHaveValue('i.111666.best');
+  await page.getByRole('button', { name: '添加' }).click();
+  await expect(hosts).toHaveCount(2);
+  await hosts.nth(0).fill('Img.Example.com');
+  await hosts.nth(1).fill('cdn.example.com');
+  await expect(page.locator('.savebar')).toHaveClass(/is-dirty/);
+  await page.locator('.savebar').getByRole('button', { name: '保存' }).click();
+  await expect(page.locator('.savebar')).not.toHaveClass(/is-dirty/);
+  await page.reload();
+  await expect(hosts).toHaveCount(2);
+  await expect(hosts.nth(0)).toHaveValue('img.example.com');
+  await expect(hosts.nth(1)).toHaveValue('cdn.example.com');
+
+  // the remove button at the end of a row takes that row away
+  await page.getByRole('button', { name: '移除' }).first().click();
+  await expect(hosts).toHaveCount(1);
+  await expect(hosts.nth(0)).toHaveValue('cdn.example.com');
+
+  // an invalid host stays on its field with an error instead of being saved
+  await hosts.nth(0).fill('not a host');
+  await page.locator('.savebar').getByRole('button', { name: '保存' }).click();
+  await expect(page.getByText('请输入有效的域名')).toBeVisible();
+  await expect(hosts.nth(0)).toBeFocused();
+});
+
 test('the password of a proxy is removed only when that is asked for; an empty box keeps it', async ({ page }) => {
   await page.goto('/settings/proxies');
   await page.locator('.pagehead__actions .btn--primary').click();

@@ -5,6 +5,7 @@ use super::AppState;
 use super::auth::ClientIp;
 use crate::public::{self, Lang, View};
 use crate::store::collections::{self, Collection, PublicEntry, PublicFeed, ShowContent};
+use crate::store::settings::Settings;
 use axum::body::Body;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -78,7 +79,7 @@ fn spend((tokens, at): &mut Bucket, now: Instant) -> Result<(), u64> {
 }
 
 /// A collection with the entries or member feeds a response needs.
-type Loaded = (Collection, Vec<PublicEntry>, Vec<PublicFeed>);
+type Loaded = (Collection, Vec<PublicEntry>, Vec<PublicFeed>, Settings);
 
 /// What a request asks for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -162,15 +163,16 @@ async fn entry(state: &AppState, slug: String, at: i64, ident: String, headers: 
     let loaded = state
         .inner
         .store
-        .read(move |c| -> anyhow::Result<Option<(Collection, collections::Located)>> {
+        .read(move |c| -> anyhow::Result<Option<(Collection, collections::Located, Settings)>> {
             let Some(col) = collections::published(c, &slug)? else { return Ok(None) };
             if col.settings.show_content == ShowContent::Title {
                 return Ok(None);
             }
-            Ok(collections::locate(c, col.id, col.settings.show_content, at, &ident)?.map(|l| (col, l)))
+            let settings = Settings::load(c)?;
+            Ok(collections::locate(c, col.id, col.settings.show_content, at, &ident)?.map(|l| (col, l, settings)))
         })
         .await;
-    let (col, l) = match loaded {
+    let (col, l, settings) = match loaded {
         Ok(Some(v)) => v,
         Ok(None) => return not_found(),
         Err(err) => {
@@ -180,7 +182,14 @@ async fn entry(state: &AppState, slug: String, at: i64, ident: String, headers: 
     };
     let base = state.inner.config.base_url.as_str();
     let lang = Lang::negotiate(headers.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()));
-    let view = View { collection: &col, base, entries: &[], next: None, lang };
+    let view = View {
+        collection: &col,
+        base,
+        entries: &[],
+        next: None,
+        lang,
+        referrer_whitelist: &settings.referrer_whitelist,
+    };
     let body = public::entry_html(&view, &l.entry, l.newer.as_ref(), l.older.as_ref());
     cached(body, Format::Html.content_type(), col.settings.noindex, true, headers)
 }
@@ -204,6 +213,7 @@ async fn render(
         .store
         .read(move |c| -> anyhow::Result<Option<Loaded>> {
             let Some(col) = collections::published(c, &slug)? else { return Ok(None) };
+            let settings = Settings::load(c)?;
             let (entries, feeds) = match format {
                 Format::Html => {
                     let before = before.as_ref().map(|(at, id)| (*at, id.as_str()));
@@ -217,10 +227,10 @@ async fn render(
                     (collections::entries(c, col.id, show, None, col.settings.max_items as usize)?, Vec::new())
                 }
             };
-            Ok(Some((col, entries, feeds)))
+            Ok(Some((col, entries, feeds, settings)))
         })
         .await;
-    let (col, mut entries, feeds) = match loaded {
+    let (col, mut entries, feeds, settings) = match loaded {
         Ok(Some(v)) => v,
         Ok(None) => return not_found(),
         Err(err) => {
@@ -237,7 +247,14 @@ async fn render(
     let base = state.inner.config.base_url.as_str();
     // Only the HTML chrome is localised; feeds are the same for everyone.
     let lang = Lang::negotiate(headers.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()));
-    let view = View { collection: &col, base, entries: &entries, next, lang };
+    let view = View {
+        collection: &col,
+        base,
+        entries: &entries,
+        next,
+        lang,
+        referrer_whitelist: &settings.referrer_whitelist,
+    };
     let body = match format {
         Format::Html => public::html(&view),
         Format::Rss => public::rss(&view),

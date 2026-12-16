@@ -14,6 +14,7 @@ const stored: Settings = {
   page_size: 50,
   fetch_favicons: true,
   user_agent: null,
+  referrer_whitelist: ['img.example.com'],
   default_user_agent: 'NanoRSS/0.1',
 };
 
@@ -24,6 +25,7 @@ test('the form shows minutes, the proxy as a choice and an unset User-Agent as e
   assert.equal(f.user_agent, '');
   assert.equal(settingsForm({ ...stored, default_proxy_id: null }).proxy, '');
   assert.equal('default_user_agent' in f, false);
+  assert.equal('referrer_whitelist' in f, false);
 });
 
 test('discarding a change: the form of what the server has is the same every time it is made', () => {
@@ -43,8 +45,9 @@ test('saving sends seconds, the proxy id and null for an empty User-Agent; never
   assert.equal(sent.default_proxy_id, null);
   assert.equal(sent.user_agent, 'Reader/1.0');
   assert.equal('default_user_agent' in sent, false);
+  assert.equal('referrer_whitelist' in sent, false);
   assert.equal('proxy' in sent, false);
   // unchanged settings go back as they came
-  const { default_user_agent: _, ...same } = stored;
+  const { default_user_agent: _, referrer_whitelist: __, ...same } = stored;
   assert.deepEqual(settingsPatch(settingsForm(stored)), same);
 });

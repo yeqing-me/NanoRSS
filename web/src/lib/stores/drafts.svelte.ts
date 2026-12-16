@@ -4,7 +4,7 @@ import { createDrafts } from '../model/drafts.ts';
 import { withoutFolder, type PublicForm } from '../model/public.ts';
 import { withoutProxy, type SettingsForm } from '../model/settings.ts';
 
-export const drafts = $state(createDrafts<{ general: SettingsForm; public: PublicForm }>());
+export const drafts = $state(createDrafts<{ general: SettingsForm; public: PublicForm; privacy: string[] }>());
 
 /** A folder was deleted: an unsaved public page form no longer ticks it (its id may be handed out again). */
 export const pruneFolder = (id: number): void => drafts.revise('public', (f) => withoutFolder(f, id));

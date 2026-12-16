@@ -1,6 +1,7 @@
 //! Feed documents → normalised, sanitised entries (docs/design.md §4.3, §5.3).
 
 pub mod discover;
+pub mod referrer;
 pub mod sanitize;
 
 use crate::store::entries::{NewEntry, Unchanged};

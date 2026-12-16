@@ -709,6 +709,53 @@ async fn proxies_and_settings() {
 }
 
 #[tokio::test]
+async fn referrer_whitelist_rewrites_images_in_entry_responses() {
+    let api = Api::new().await;
+    let body = r#"<rss version="2.0"><channel><title>Pics</title><item><title>Pics</title><guid>pics</guid><description>&lt;p&gt;&lt;img src="https://img.example.com/a.png"&gt;&lt;img src="https://other.test/b.png"&gt;&lt;/p&gt;</description></item></channel></rss>"#;
+    api.serve("/pics", resp("200 OK", "Content-Type: application/rss+xml\r\n", body.as_bytes()));
+    let r = api.post("/feeds", json!({"url": api.url("/pics")})).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let feed = r.body["id"].as_i64().unwrap();
+    let id = api.get(&format!("/entries?view=all&feed_id={feed}")).await.body["items"][0]["id"].as_i64().unwrap();
+
+    assert_eq!(api.get("/settings").await.body["referrer_whitelist"], json!(["i.111666.best"]));
+    for bad in
+        [json!([""]), json!(["http://example.com"]), json!(["a b"]), json!(["-bad.test"]), json!(["x".repeat(254)])]
+    {
+        let r = api.patch("/settings", json!({"referrer_whitelist": bad.clone()})).await;
+        assert_eq!(r.code(), "invalid_referrer_whitelist", "{bad:?}");
+    }
+    let r = api.patch("/settings", json!({"referrer_whitelist": [" Example.COM. ", "example.com"]})).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["referrer_whitelist"], json!(["example.com"]));
+
+    let detail = api.get(&format!("/entries/{id}")).await.body;
+    let html = detail["content_html"].as_str().unwrap();
+    assert!(
+        html.contains(r#"<img src="https://img.example.com/a.png" loading="lazy" referrerpolicy="origin">"#),
+        "{html}"
+    );
+    assert!(
+        html.contains(r#"<img src="https://other.test/b.png" loading="lazy" referrerpolicy="no-referrer">"#),
+        "{html}"
+    );
+    // Stored HTML keeps the sanitizer's policy; only rendered responses follow the setting.
+    let stored: String = api
+        .state
+        .inner
+        .store
+        .read(move |c| Ok(c.query_row("SELECT content_html FROM entries WHERE id = ?1", [id], |r| r.get(0))?))
+        .await
+        .unwrap();
+    assert!(stored.contains(r#"referrerpolicy="no-referrer""#) && !stored.contains("origin"), "{stored}");
+
+    assert_eq!(api.patch("/settings", json!({"referrer_whitelist": []})).await.status, StatusCode::OK);
+    let detail = api.get(&format!("/entries/{id}")).await.body;
+    let html = detail["content_html"].as_str().unwrap();
+    assert!(!html.contains(r#"referrerpolicy="origin""#), "{html}");
+}
+
+#[tokio::test]
 async fn feeds_pinned_to_a_proxy_fail_closed() {
     let api = Api::new().await;
     let r = api.post("/proxies", json!({"name": "dead", "scheme": "socks5h", "host": "127.0.0.1", "port": 9})).await;

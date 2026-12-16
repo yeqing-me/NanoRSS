@@ -28,6 +28,8 @@ pub struct View<'a> {
     pub next: Option<String>,
     /// Language of the HTML page chrome (never of the owner's content).
     pub lang: Lang,
+    /// Image hosts whose images carry the page origin as Referer (docs/design.md §5.5).
+    pub referrer_whitelist: &'a [String],
 }
 
 const EN_MONTHS: [&str; 12] = [
@@ -157,6 +159,11 @@ impl View<'_> {
 
     fn show(&self) -> ShowContent {
         self.collection.settings.show_content
+    }
+
+    /// Stored sanitised HTML with image referrer policies rewritten for the current whitelist.
+    fn content<'h>(&self, html: &'h str) -> Cow<'h, str> {
+        crate::feed::referrer::apply(html, self.referrer_whitelist)
     }
 
     /// Newest change: the latest entry, else the collection's own update. Never later than now: a feed that
@@ -563,6 +570,7 @@ fn row(out: &mut String, v: &View<'_>, e: &PublicEntry, untitled: &str) {
         // Sanitized with ammonia before storage (docs/design.md §5.4).
         ShowContent::Full => match &e.content_html {
             Some(h) => {
+                let h = v.content(h);
                 let _ = writeln!(out, "<div class=\"row__content\" dir=\"auto\">{h}</div>");
             }
             None => summary(out),
@@ -620,12 +628,12 @@ pub fn entry_html(v: &View<'_>, e: &PublicEntry, newer: Option<&PublicEntry>, ol
             write!(out, "<a class=\"entry__orig\" href=\"{}\" {OUT}>{}{ICON_EXTERNAL}</a>", escape(u), escape(&host));
     }
     out.push_str("</p>\n</header>\n");
-    let summary = || e.summary_text.as_deref().map(|s| std::borrow::Cow::Owned(format!("<p>{}</p>", escape(s))));
+    let summary = || e.summary_text.as_deref().map(|s| Cow::Owned(format!("<p>{}</p>", escape(s))));
     let body = match v.show() {
         ShowContent::Title => None,
         ShowContent::Summary => summary(),
         // Sanitized with ammonia before storage (docs/design.md §5.4).
-        ShowContent::Full => e.content_html.as_deref().map(std::borrow::Cow::Borrowed).or_else(summary),
+        ShowContent::Full => e.content_html.as_deref().map(|h| v.content(h)).or_else(summary),
     };
     if let Some(b) = body {
         let _ = writeln!(out, "<div class=\"prose\" dir=\"auto\">{b}</div>");
@@ -699,8 +707,8 @@ pub fn rss(v: &View<'_>) -> String {
         if let Some(at) = e.published_at {
             let _ = writeln!(out, "<pubDate>{}</pubDate>", rfc822(at));
         }
-        if let Some(text) = description(v.show(), e) {
-            let _ = writeln!(out, "<description>{}</description>", xml(text));
+        if let Some(text) = description(v, v.show(), e) {
+            let _ = writeln!(out, "<description>{}</description>", xml(&text));
         }
         if let Some(site) = v.site_url(&e.source) {
             let _ = writeln!(out, "<source url=\"{}\">{}</source>", xml(site), xml(e.source.title.as_str()));
@@ -712,11 +720,13 @@ pub fn rss(v: &View<'_>) -> String {
 }
 
 /// RSS `<description>`: plain summary or sanitized HTML, by `show_content`.
-fn description(show: ShowContent, e: &PublicEntry) -> Option<&str> {
+fn description<'a>(v: &View<'_>, show: ShowContent, e: &'a PublicEntry) -> Option<Cow<'a, str>> {
     match show {
         ShowContent::Title => None,
-        ShowContent::Summary => e.summary_text.as_deref(),
-        ShowContent::Full => e.content_html.as_deref().or(e.summary_text.as_deref()),
+        ShowContent::Summary => e.summary_text.as_deref().map(Cow::Borrowed),
+        ShowContent::Full => {
+            e.content_html.as_deref().map(|h| v.content(h)).or_else(|| e.summary_text.as_deref().map(Cow::Borrowed))
+        }
     }
 }
 
@@ -753,7 +763,8 @@ pub fn atom(v: &View<'_>) -> String {
         }
         match (v.show(), &e.content_html, &e.summary_text) {
             (ShowContent::Full, Some(h), _) => {
-                let _ = writeln!(out, "<content type=\"html\">{}</content>", xml(h.as_str()));
+                let h = v.content(h);
+                let _ = writeln!(out, "<content type=\"html\">{}</content>", xml(&h));
             }
             (ShowContent::Summary | ShowContent::Full, _, Some(s)) => {
                 let _ = writeln!(out, "<summary type=\"text\">{}</summary>", xml(s.as_str()));
@@ -795,7 +806,7 @@ impl serde::Serialize for JsonItems<'_> {
         s.collect_seq(v.entries.iter().map(|e| {
             // One of content_html / content_text is required.
             let (content_html, content_text) = match (v.show(), &e.content_html, &e.summary_text) {
-                (ShowContent::Full, Some(h), _) => (Some(h.as_str()), None),
+                (ShowContent::Full, Some(h), _) => (Some(v.content(h)), None),
                 (ShowContent::Summary | ShowContent::Full, _, Some(s)) => (None, Some(s.as_str())),
                 _ => (None, Some(e.title.as_str())),
             };
@@ -823,7 +834,7 @@ struct JsonItem<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     authors: Option<[JsonAuthor<'a>; 1]>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    content_html: Option<&'a str>,
+    content_html: Option<Cow<'a, str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     content_text: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]

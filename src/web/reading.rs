@@ -67,8 +67,29 @@ pub async fn list_entries(
     Ok(Json(Page { items, next_cursor: next.map(Cursor::encode), newest_cursor: mark.map(MarkBefore::encode) }))
 }
 
+/// Rewrite image referrer policies for the current whitelist (`docs/design.md` §5.5).
+fn apply_referrer(entry: &mut EntryDetail, whitelist: &[String]) {
+    for field in [&mut entry.content_html, &mut entry.full_html] {
+        if let Some(html) = field.take() {
+            *field = Some(match crate::feed::referrer::apply(&html, whitelist) {
+                std::borrow::Cow::Borrowed(_) => html,
+                std::borrow::Cow::Owned(out) => out,
+            });
+        }
+    }
+}
+
 pub async fn get_entry(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Json<EntryDetail>, ApiError> {
-    let entry = state.inner.store.read(move |c| reading::get(c, id)).await?;
+    let entry = state
+        .inner
+        .store
+        .read(move |c| {
+            let Some(mut entry) = reading::get(c, id)? else { return Ok(None) };
+            let whitelist = Settings::load(c)?.referrer_whitelist;
+            apply_referrer(&mut entry, &whitelist);
+            Ok(Some(entry))
+        })
+        .await?;
     entry.map(Json).ok_or_else(ApiError::not_found)
 }
 
@@ -88,7 +109,15 @@ pub async fn fetch_fulltext(State(state): State<AppState>, Path(id): Path<i64>) 
         Ok(true) => {}
         Err(crate::fetch::fulltext::Failure(why)) => return Err(ApiError::invalid("no_fulltext", why)),
     }
-    let entry = s.store.read(move |c| reading::get(c, id)).await?;
+    let entry = s
+        .store
+        .read(move |c| {
+            let Some(mut entry) = reading::get(c, id)? else { return Ok(None) };
+            let whitelist = Settings::load(c)?.referrer_whitelist;
+            apply_referrer(&mut entry, &whitelist);
+            Ok(Some(entry))
+        })
+        .await?;
     entry.map(Json).ok_or_else(ApiError::not_found)
 }
 

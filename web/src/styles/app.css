@@ -882,6 +882,12 @@ html:has(.savebar.is-dirty) { scroll-padding-bottom: calc(var(--control-h) + var
 .settings__main { min-width: 0; background: var(--surface); border-left: 1px solid var(--line); }
 /* The page is a stack. Sections are --gap apart; a part that belongs to the one above says how close (--flow). */
 .settings__inner { --gap: var(--s8); max-width: 46rem; margin: 0 auto; padding: var(--s10) var(--s8) var(--s16); }
+/* a short page keeps the save bar at the foot of the window instead of right under its only group */
+.settings__inner.settings__inner--fill {
+  display: flex; flex-direction: column; min-height: 100%;
+  padding-bottom: calc(var(--s4) + env(safe-area-inset-bottom, 0px));
+}
+.settings__inner.settings__inner--fill > .savebar { margin-top: auto; }
 :is(.settings__inner, .settings__set) > * + * { margin-top: var(--flow, var(--gap)); }
 /* title and description on the left, the page's actions always at the top right, however long the description */
 .pagehead { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--s3) var(--s4); }
@@ -898,6 +904,12 @@ html:has(.savebar.is-dirty) { scroll-padding-bottom: calc(var(--control-h) + var
 .group__title h2 { font-size: var(--fs-ui); font-weight: var(--fw-semibold); line-height: var(--lh-tight); text-wrap: balance; }
 .group__count { margin-left: auto; color: var(--ink-3); font-size: var(--fs-sm); }
 .group__title > .tag { min-height: 0; line-height: var(--lh-tight); }
+.group__action { margin-left: auto; display: flex; }
+/* a host list in a group card: one input per row, the remove button at its end */
+.reflist { display: grid; }
+.reflist__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s2); align-items: start; padding: var(--s3) var(--s4); }
+.reflist__row + .reflist__row { border-top: 1px solid var(--line); }
+.reflist__field { display: grid; gap: var(--s15); min-width: 0; }
 .group__desc, .group__note { color: var(--ink-3); font-size: var(--fs-sm); }
 .group__card { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); overflow: clip; }
 .group__card--pad { display: grid; gap: var(--s4); padding: var(--s4); }

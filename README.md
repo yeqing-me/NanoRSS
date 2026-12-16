@@ -248,7 +248,7 @@ Environment variables (all prefixed `NANORSS_`):
 | `FETCH_ALLOW_PORTS` | empty | Target ports allowed in addition to 80/443 |
 | `LOG` / `LOG_FORMAT` | `info` / `text` | Log filter and format (`text` / `json`) |
 
-Everything else lives in the web UI under **Settings → General**: default proxy, polling interval, retention, shortcuts, theme and language.
+Everything else lives in the web UI under **Settings → General**: default proxy, polling interval, retention, shortcuts, theme and language. **Settings → Privacy** holds the Referer whitelist for image hosts (default `i.111666.best`).
 
 ## Proxy with warpsocks
 

@@ -550,5 +550,11 @@
   "other": "Subscribed again to {n} feeds; {skipped} GitHub repository feeds have to be added again with “Add feed”"
  },
  "无法加载英文界面，请稍后再试": "Couldn’t load the English interface. Please try again later.",
- "测试失败": "Test failed"
+ "测试失败": "Test failed",
+ "隐私": "Privacy",
+ "携带 Referer 白名单": "Referer whitelist",
+ "添加": "Add",
+ "移除": "Remove",
+ "域名": "Domain",
+ "请输入有效的域名": "Enter a valid domain"
 }

@@ -83,6 +83,7 @@ test('a deleted folder, proxy or feed is forgotten by the forms that waited, so 
     page_size: 50,
     fetch_favicons: true,
     user_agent: null,
+    referrer_whitelist: [],
     default_user_agent: 'NanoRSS',
   });
   drafts.keep('general', { ...saved, proxy: '4', page_size: 20 });

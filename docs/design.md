@@ -415,6 +415,7 @@ safehttp.get(url, proxy, {If-None-Match, If-Modified-Since})
 - 属性：`a[href title]`、`img[src alt title width height]`、`source[src srcset type media]`（`srcset` 一律丢弃：每个候选地址都要逐个校验）、`video/audio[src controls poster]`、`td/th[colspan rowspan]`、`time[datetime]`。
 - URL scheme 仅 `http`/`https`（`mailto` 仅限 `a`）；相对 URL 先解析为绝对。
 - `a` 强制 `rel="noopener noreferrer nofollow"`、`target="_blank"`；`img` 加 `loading="lazy" referrerpolicy="no-referrer"`，顺序固定。
+- 图片 Referer 白名单：设置 `referrer_whitelist` 列出允许携带 Referer 的图片主机名（匹配自身及子域），默认 `i.111666.best`。存储的 `content_html` 不变，仍为 `no-referrer`；管理端条目详情（`content_html`、`full_html`）与公开页 HTML、RSS/Atom/JSON 输出在渲染时把命中主机的 `img` 改写为 `referrerpolicy="origin"`，浏览器只发送 NanoRSS 页面的 origin（不含路径）作为 Referer。
 - 同一输入的输出必须完全相同：`content_hash`（§4.3）据此判断条目是否更新。ammonia 按每次新建的 `HashMap` 的顺序追加属性，两个属性的先后会随调用变化，所以输出统一成上面的顺序（v0.2.3 之前，带图片的条目在订阅更新时有一半概率被误判为已更新并重写）。
 - 移除：script/style/iframe/object/embed/form/svg/math、所有 `on*`、`style`、`class`、`id`、`data-*`。
 - 输入上限：单条正文 1 MiB，超出截断为纯文本摘要。
@@ -488,7 +489,7 @@ safehttp.get(url, proxy, {If-None-Match, If-Modified-Since})
 - OPML 需显式开启 `publish_opml`，且必然包含成员订阅地址（与 `hide_source_urls` 无关）。
 - `publish_feeds`（默认开）关闭后，三种 feed 地址返回 404，HTML 页面不输出订阅链接导航和 `<link rel="alternate">`；页面本身照常提供。它与 `publish_opml` 相互独立。
 - 缓存：`ETag` = 响应体 SHA-256 前 16 字节（内容即版本，无需额外维护）；`Cache-Control: public, max-age=60, stale-while-revalidate=300`；支持 304。
-- 头：`X-Robots-Tag: noindex, nofollow`（`noindex=1` 时）；`Referrer-Policy: no-referrer`；CSP `default-src 'none'; img-src https: http: data:; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`。
+- 头：`X-Robots-Tag: noindex, nofollow`（`noindex=1` 时）；`Referrer-Policy: no-referrer`（白名单图片的 `referrerpolicy="origin"` 按元素覆盖，只发送页面 origin）；CSP `default-src 'none'; img-src https: http: data:; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`。
 - `/p/*` 路由层**不挂会话中间件**，不读取任何 cookie。
 - 简单限流：每 IP 每分钟 120 次（内存令牌桶，每秒回填 2 个；超出返回 429 + `Retry-After`）。客户端 IP 取法同登录限速（仅信任 `NANORSS_TRUSTED_PROXIES` 的 `X-Forwarded-For`）。
 - `/p/` 下未知路径一律 404（包括 SPA 回退）；不认识的查询参数也返回 404。
@@ -541,7 +542,7 @@ Cross-Origin-Opener-Policy: same-origin
 Strict-Transport-Security: max-age=31536000   (仅 https)
 Cache-Control: no-store                        (/api/v1/*)
 ```
-说明：目前没有媒体代理，Feed 图片直接从源加载（`referrerpolicy=no-referrer`），因此 `img-src` 放开 http/https；媒体代理（规划中 / 未排期）上线后收紧为 `'self'`（可配置）。
+说明：目前没有媒体代理，Feed 图片直接从源加载（默认 `referrerpolicy=no-referrer`；`referrer_whitelist` 命中的图片由渲染时改写为 `origin`），因此 `img-src` 放开 http/https；媒体代理（规划中 / 未排期）上线后收紧为 `'self'`（可配置）。
 
 ---
 
@@ -587,7 +588,7 @@ Cache-Control: no-store                        (/api/v1/*)
 | GET/POST | `/proxies` | `{ name, scheme, host, port, username?, password? }`；密码只写不读（响应仅含 `has_password`） |
 | PATCH/DELETE | `/proxies/{id}` | 删除被 feed 引用或为默认代理 → 409 `in_use` |
 | POST | `/proxies/{id}/test` | 经代理 GET `https://github.com/robots.txt`，返回 `{ ok, status, elapsed_ms, error }` |
-| GET/PATCH | `/settings` | 全局默认代理、默认间隔、保留天数、快捷键开关、每页条数、是否获取网站图标（`fetch_favicons`）、全局 User-Agent（`user_agent`，`null` 或空串 = 内置默认，不合格 → 422 `invalid_user_agent`）。响应里另带只读的 `default_user_agent`（内置默认值，供界面显示），PATCH 不接受它 |
+| GET/PATCH | `/settings` | 全局默认代理、默认间隔、保留天数、快捷键开关、每页条数、是否获取网站图标（`fetch_favicons`）、全局 User-Agent（`user_agent`，`null` 或空串 = 内置默认，不合格 → 422 `invalid_user_agent`）、图片 Referer 白名单（`referrer_whitelist`，主机名数组，默认 `["i.111666.best"]`，规范化小写并去重；无效项 → 422 `invalid_referrer_whitelist`）。响应里另带只读的 `default_user_agent`（内置默认值，供界面显示），PATCH 不接受它 |
 | GET/POST | `/collections` | |
 | GET/PATCH/DELETE | `/collections/{id}` | 含成员 `feed_ids`、`folder_ids`（整体替换）与 `publish_feeds`；`slug` 自定义，`rotate_slug: true` 换成新的随机地址；非公开仓库的子源拒绝加入（`private_feed`） |
 | GET | `/opml/export` | `text/x-opml` 下载 |
@@ -636,7 +637,7 @@ web/
       theme.svelte.ts  keyboard.ts  format.ts  options.ts  errors.ts
     reader/                  Sidebar、ListPane、Article、订阅状态
     routes/                  Login、Setup、Reader、Settings
-      settings/              Feeds（及其 FeedEditor、BulkBar）Folders Github Opml Public Proxies General Account
+      settings/              Feeds（及其 FeedEditor、BulkBar）Folders Github Opml Public Proxies Privacy General Account
     dialogs/                 添加订阅、命令面板、快捷键帮助
     ui/                      自有控件（按钮、下拉、开关、分段、数字框、分组行、加载失败块 Failure……）；不展开属性（§1.3）
     styles/tokens.css        设计令牌：唯一写原始值（颜色、字重、层级……）的文件；tokens.test.ts 约束两份样式表

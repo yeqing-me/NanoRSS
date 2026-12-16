@@ -8,6 +8,9 @@ All notable changes are recorded here, in English and Chinese. Versions follow [
 
 ### English
 
+**Added**
+- Privacy settings page with a Referer whitelist (default `i.111666.best`): images from listed hosts (including subdomains) are rendered with `referrerpolicy="origin"` so the browser sends NanoRSS's origin as Referer instead of none; stored HTML keeps `no-referrer`, and the rewrite applies to reader and public output.
+
 **Changed**
 - Fetching no longer filters destination addresses: loopback, private, link-local and cloud metadata addresses are allowed, and the `FETCH_ALLOW_CIDRS` setting is removed. URL scheme and port checks and redirect re-validation remain.
 
@@ -22,6 +25,9 @@ All notable changes are recorded here, in English and Chinese. Versions follow [
 - The Vite dev server rewrites `Origin` to the backend's origin (`http://localhost:8080`) on proxied requests.
 
 ### 中文
+
+**新增**
+- 新增“设置 → 隐私”页面与 Referer 白名单（默认 `i.111666.best`）：命中主机（含子域）的图片在渲染时改写为 `referrerpolicy="origin"`，浏览器改为发送 NanoRSS 页面 origin 作为 Referer；存储的 HTML 仍保持 `no-referrer`，改写作用于管理端阅读器和公开页输出。
 
 **变更**
 - 抓取不再过滤目标地址: 回环、私网、链路本地与云元数据地址均可访问, `FETCH_ALLOW_CIDRS` 配置项移除; URL 协议/端口校验与重定向复检保留。

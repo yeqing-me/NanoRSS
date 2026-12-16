@@ -262,6 +262,11 @@ pub async fn update_settings(
     if let Some(Some(raw)) = &patch.user_agent {
         patch.user_agent = Some(super::feeds::clean_user_agent(raw)?);
     }
+    if let Some(raw) = &patch.referrer_whitelist {
+        patch.referrer_whitelist = Some(
+            crate::feed::referrer::clean_list(raw).map_err(|m| ApiError::invalid("invalid_referrer_whitelist", m))?,
+        );
+    }
     if let Some((field, (lo, hi))) = patch.out_of_range() {
         return Err(ApiError::invalid("out_of_range", format!("{field} must be between {lo} and {hi}")));
     }

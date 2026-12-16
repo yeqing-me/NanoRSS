@@ -162,6 +162,8 @@ export interface Settings {
   fetch_favicons: boolean;
   /** null: the built-in one. */
   user_agent: string | null;
+  /** Image hosts whose images carry the page origin as Referer instead of none. */
+  referrer_whitelist: string[];
   /** What is sent while `user_agent` is null. Read-only: a PATCH must not name it. */
   default_user_agent: string;
 }

@@ -59,7 +59,14 @@ fn entries() -> Vec<PublicEntry> {
 }
 
 fn view<'a>(c: &'a Collection, e: &'a [PublicEntry]) -> View<'a> {
-    View { collection: c, base: "https://rss.example.org", entries: e, next: None, lang: Lang::ZhCn }
+    View {
+        collection: c,
+        base: "https://rss.example.org",
+        entries: e,
+        next: None,
+        lang: Lang::ZhCn,
+        referrer_whitelist: &[],
+    }
 }
 
 #[test]
@@ -118,6 +125,29 @@ fn html_escapes_and_hides() {
     assert!(html.contains("?before=1699999000.ffeeddccbbaa99887766554433221100"));
     assert!(html.contains("subscriptions.opml"));
     assert!(!html.contains("example.com/feed.xml") && !html.contains("href=\"https://example.com/\""));
+}
+
+#[test]
+fn referrer_whitelist_rewrites_only_listed_image_hosts() {
+    let (c, mut e) = (collection(ShowContent::Full, true), entries());
+    let html_body = r#"<p><img src="https://img.example.com/a.png" alt="a" loading="lazy" referrerpolicy="no-referrer"> <img src="https://other.test/b.png" alt="b" loading="lazy" referrerpolicy="no-referrer"></p>"#;
+    e[0].content_html = Some(html_body.into());
+    let whitelist = vec!["example.com".to_string()];
+    let v = View { referrer_whitelist: &whitelist, ..view(&c, &e) };
+    let rewritten = r#"<img src="https://img.example.com/a.png" alt="a" loading="lazy" referrerpolicy="origin">"#;
+    let untouched = r#"<img src="https://other.test/b.png" alt="b" loading="lazy" referrerpolicy="no-referrer">"#;
+    let page = html(&v);
+    assert!(page.contains(rewritten) && page.contains(untouched), "{page}");
+    let entry = entry_html(&v, &e[0], None, None);
+    assert!(entry.contains(rewritten) && entry.contains(untouched), "{entry}");
+    let json_text = json(&v);
+    let parsed: serde_json::Value = serde_json::from_str(&json_text).unwrap();
+    let content = parsed["items"][0]["content_html"].as_str().unwrap();
+    assert!(content.contains(rewritten) && content.contains(untouched), "{content}");
+    let rss_xml = rss(&v);
+    let feed = feed_rs::parser::parse(rss_xml.as_bytes()).unwrap();
+    let summary = feed.entries[0].summary.as_ref().unwrap().content.as_str();
+    assert!(summary.contains(rewritten) && summary.contains(untouched), "{summary}");
 }
 
 #[test]

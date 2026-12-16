@@ -22,6 +22,7 @@
   import General from './settings/General.svelte';
   import Github from './settings/Github.svelte';
   import Opml from './settings/Opml.svelte';
+  import Privacy from './settings/Privacy.svelte';
   import Proxies from './settings/Proxies.svelte';
   import Public from './settings/Public.svelte';
 
@@ -43,6 +44,7 @@
       '系统',
       [
         ['proxies', '代理', 'globe', Proxies, ['proxies']],
+        ['privacy', '隐私', 'eye-off', Privacy, ['settings']],
         ['general', '通用', 'settings', General, ['settings', 'proxies']],
         ['account', '账户', 'user', Account, []],
       ],
@@ -123,7 +125,7 @@
     </header>
   {/if}
   <main class="settings__main" id="main" hidden={!section}>
-    <div class="settings__inner">
+    <div class="settings__inner" class:settings__inner--fill={section?.[0] === 'privacy'}>
       {#if section}
         {@const Page = section[3]}
         {@const failed = data.failure(section[4])}

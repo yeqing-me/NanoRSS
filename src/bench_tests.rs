@@ -304,6 +304,7 @@ fn view<'a>(c: &'a Collection, all: &[PublicEntry], e: &'a [PublicEntry], lang: 
         entries: e,
         next: Some(public::cursor(&all[public::HTML_PAGE - 1])),
         lang,
+        referrer_whitelist: &[],
     }
 }
 
