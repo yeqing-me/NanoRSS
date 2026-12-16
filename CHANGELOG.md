@@ -14,6 +14,7 @@ All notable changes are recorded here, in English and Chinese. Versions follow [
 - The add-subscription dialog selects a driver first (RSS/Atom, GitHub or NodeSeek), then shows its fields below; choosing GitHub validates a repository instead of auto-detecting it from feed input.
 
 **Changed**
+- NodeSeek web scraping now skips older front-page posts when subscribing, runs the first fetch in the background, fetches each batch with up to 4 concurrent requests, and reuses keep-alive connections for the batch.
 - Adaptive fetch intervals and manually set fixed intervals now have a 1-minute lower bound (previously 5 minutes).
 - Fetching no longer filters destination addresses: loopback, private, link-local and cloud metadata addresses are allowed, and the `FETCH_ALLOW_CIDRS` setting is removed. URL scheme and port checks and redirect re-validation remain.
 
@@ -39,6 +40,7 @@ All notable changes are recorded here, in English and Chinese. Versions follow [
 - 「添加订阅」先选择驱动类型（RSS/Atom、GitHub 或 NodeSeek），再在下方显示对应输入项；选择 GitHub 时按仓库地址校验，不再从普通订阅输入中自动识别。
 
 **变更**
+- NodeSeek 网页抓取在订阅时跳过首页上更旧的帖子，首次抓取改为后台运行，每批最多 4 篇并发，并在批次内复用长连接。
 - 自适应抓取间隔与手动设置的固定间隔下限改为 1 分钟（此前为 5 分钟）。
 - 抓取不再过滤目标地址: 回环、私网、链路本地与云元数据地址均可访问, `FETCH_ALLOW_CIDRS` 配置项移除; URL 协议/端口校验与重定向复检保留。
 

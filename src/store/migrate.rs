@@ -15,6 +15,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0008_unread_timeline", include_str!("../../migrations/0008_unread_timeline.sql")),
     ("0009_state_and_identity", include_str!("../../migrations/0009_state_and_identity.sql")),
     ("0010_nodeseek", include_str!("../../migrations/0010_nodeseek.sql")),
+    ("0011_nodeseek_cursor", include_str!("../../migrations/0011_nodeseek_cursor.sql")),
 ];
 
 pub fn latest_version() -> i64 {
@@ -155,6 +156,34 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert!(fk.is_empty(), "{fk:?}");
+    }
+
+    #[test]
+    fn nodeseek_cursor_backfills_from_existing_entries_and_tombstones() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for (name, sql) in &MIGRATIONS[..MIGRATIONS.len() - 1] {
+            conn.execute_batch(sql).unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+        conn.pragma_update(None, "user_version", (MIGRATIONS.len() - 1) as i64).unwrap();
+        conn.execute_batch(
+            "INSERT INTO feeds (id, kind, url, title, next_fetch_at, created_at, updated_at, nodeseek_mode)
+               VALUES (1, 'feed', 'https://www.nodeseek.com/?sortBy=postTime', 'NodeSeek', 100, 10, 10, 'web'),
+                      (2, 'feed', 'https://a.example/feed', 'A', 100, 10, 10, NULL),
+                      (3, 'feed', 'https://www.nodeseek.com/?sortBy=postTime&page=2', 'NodeSeek', 100, 10, 10, 'web');
+             INSERT INTO entries (feed_id, dedupe_key, url, title, content_html, content_hash, first_seen_at, sort_at)
+               VALUES (1, 'id:105', 'https://www.nodeseek.com/post-105-1', '105', NULL, x'01', 20, 20),
+                      (1, 'id:101', 'https://www.nodeseek.com/post-101-1', '101', NULL, x'02', 21, 21),
+                      (2, 'id:5', 'https://a.example/5', 'Five', NULL, x'03', 22, 22);
+             INSERT INTO entry_tombstones (feed_id, dedupe_key, deleted_at) VALUES (3, 'id:88', 5);",
+        )
+        .unwrap();
+        run(&mut conn).unwrap();
+        let cursor = |id: i64| -> Option<i64> {
+            conn.query_row("SELECT nodeseek_cursor FROM feeds WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(cursor(1), Some(101));
+        assert_eq!(cursor(2), None);
+        assert_eq!(cursor(3), Some(88));
     }
 
     /// No binary writes a negative version: such a database is refused, not migrated from scratch over its rows.

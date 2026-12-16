@@ -638,6 +638,27 @@ async fn nodeseek_web_fetches_listed_posts_with_cookie_and_retries_the_same_fron
             .all(|h| header(h, "cookie") == Some("a=1; b=2")),
         "the Cookie is sent to the front page and post pages"
     );
+    assert_eq!(env.feed_row::<Option<i64>>("nodeseek_cursor", id).await, Some(101));
+
+    // A later front page has a new post and an older post that was already there when the feed started.
+    let home2 = r##"<ul class="post-list">
+          <li class="post-list-item"><div class="post-title"><a href="/post-103-1">Post 103</a></div></li>
+          <li class="post-list-item"><div class="post-title"><a href="/post-101-1">Post 101</a></div></li>
+          <li class="post-list-item"><div class="post-title"><a href="/post-99-1">Old post</a></div></li>
+        </ul>"##;
+    env.server.set(home_path, resp("200 OK", "Content-Type: text/html\r\n", home2.as_bytes()));
+    let post3 = r#"<div class="nsk-post">
+      <div class="post-title"><h1><a class="post-title-link">Post 103</a></h1></div>
+      <div class="content-item"><article class="post-content"><p>Body 103</p></article></div>
+    </div>"#;
+    env.server.set("/post-103-1", resp("200 OK", "Content-Type: text/html\r\n", post3.as_bytes()));
+    assert_eq!(updated(env.fetcher.fetch_one(id).await.unwrap()).inserted, 1);
+    let seen = env.server.seen.lock().unwrap().clone();
+    let paths: Vec<&str> = seen.iter().map(|h| path(h)).collect();
+    assert!(paths.contains(&"/post-103-1"), "{paths:?}");
+    assert!(!paths.contains(&"/post-99-1"), "posts older than the initial cursor are not backfilled: {paths:?}");
+    assert_eq!(paths.iter().filter(|p| **p == "/post-101-1").count(), 2, "already stored posts stay skipped");
+    assert_eq!(env.feed_row::<Option<i64>>("nodeseek_cursor", id).await, Some(101));
 }
 
 #[test]

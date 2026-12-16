@@ -18,6 +18,8 @@ pub const WEB_SITE: &str = "https://www.nodeseek.com/";
 pub const MAX_COOKIE: usize = 8192;
 /// Posts whose pages are fetched per web fetch (newest first); the next refresh continues the backlog.
 pub const WEB_BATCH: usize = 20;
+/// Post pages fetched at the same time in one web batch.
+pub const WEB_CONCURRENCY: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -72,6 +74,13 @@ pub struct ListedPost {
     pub url: String,
     pub title: String,
     pub dedupe_key: String,
+}
+
+impl ListedPost {
+    /// NodeSeek post IDs are increasing numbers; the web driver uses them to skip older front-page posts.
+    pub fn numeric_id(&self) -> Option<i64> {
+        self.id.parse().ok()
+    }
 }
 
 /// Parse the sorted front page's post list, skipping the pinned item. Posts the logged-in user can see

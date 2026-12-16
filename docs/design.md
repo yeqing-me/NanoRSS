@@ -47,7 +47,7 @@
 - argon2id 默认参数从 m=19 MiB、t=2 改为 OWASP 等价配置中内存最小的 m=7 MiB、t=5（§8.1）。
 - release 按体积优化（`opt-level = "s"`，argon2 / blake2 仍为 3）：映射进内存的代码约占常驻的三分之一，二进制从 12.9 MB 降到约 10 MB、常驻少约 2.5 MiB，负载测试的抓取与解析耗时不变。
 - `FETCH_CONCURRENCY` 默认 8 → 4：解析一次只做一个，更多并发只是让下载完的正文排队占内存；负载测试中抓取耗时不变，峰值低约 4 MiB。
-- 不保留空闲 HTTP 连接（`pool_max_idle_per_host(0)`）：同一订阅下次抓取在几十分钟之后，连接池里的连接却一直占着读写缓冲（40 个主机时约 3 MiB）。代价是同一主机的连续请求各自握手。
+- 不保留空闲 HTTP 连接（`pool_max_idle_per_host(0)`）：同一订阅下次抓取在几十分钟之后，连接池里的连接却一直占着读写缓冲（40 个主机时约 3 MiB）。代价是同一主机的连续请求各自握手。NodeSeek 网页抓取批次使用独立的复用客户端（每主机最多 4 条空闲连接，见 §6.4），普通抓取仍不保留空闲连接。
 - 二次抓取跳过重复清洗（迁移 `0007` `entries.source_hash`）：按原始输入 + 清洗版本计算哈希，命中已入库哈希的条目直接跳过 `ammonia`；摘要抽取限长 64 KiB；公开页 `summary`/`title` 模式不查 `content_html`；裁剪未用 SQLite 扩展（`.cargo/config.toml` `LIBSQLITE3_FLAGS`，保留 JSON1 与 STAT4）及 `reqwest` `brotli` 解码窗口（回退 gzip）。
 
 前端预算按「全部 JS+CSS 的 gzip 总和」计（CI 统计 `dist/assets`，现为 100 KiB）；它从 60 KiB 起，随界面实现与状态模型收口几次上调（2026-12 清理无用图标/文案后，因全量修复前端竞态并将隐式状态机显式化为纯模型从 92 KiB 调至 100 KiB，实测约 95.4 KiB），每次都是在清掉无用代码之后、只能删功能或修复才能压回去时才调，历次数字与取舍见 git 历史。新增前端代码前先量 `dist/assets` 的 gzip 体积；省体积的做法优先于调预算：Vite 不生成 modulepreload polyfill、组件一律按 runes 模式编译、状态模型不依赖 Svelte。
@@ -239,6 +239,7 @@ CREATE TABLE feeds (
   -- public_salt   TEXT（0009 迁移）：改址/重定向/仓库改名时锁定原 URL，保公开页永久链接与 RSS guid 稳定
   -- nodeseek_mode TEXT（0010 迁移）：NodeSeek 订阅的来源 `rss` / `web`；NULL = 普通订阅，见 §6.4
   -- cookie_enc    BLOB（0010 迁移）：NodeSeek 网页抓取的加密 Cookie（`secret::Sealed`）；NULL = 未设置
+  -- nodeseek_cursor INTEGER（0011 迁移）：NodeSeek 网页抓取的最小可抓取帖子 ID；更小的首页旧帖不回填，见 §6.4
   created_at       INTEGER NOT NULL,
   updated_at       INTEGER NOT NULL,
   CHECK ((proxy_mode = 'proxy') = (proxy_id IS NOT NULL))
@@ -470,10 +471,12 @@ safehttp.get(url, proxy, {If-None-Match, If-Modified-Since})
 ### 6.4 NodeSeek 源
 - 两种来源，URL 由驱动固定，编辑器只读：`rss` 使用 `https://rss.nodeseek.com/`，走普通 Feed 抓取流程；`web` 使用 `https://www.nodeseek.com/?sortBy=postTime`（按帖子发布时间排序），由 `src/fetch/nodeseek_web.rs` 抓取网页。
 - `feeds.kind` 仍为 `feed`，另由 `feeds.nodeseek_mode` 标记 `rss` / `web`；默认 User-Agent 为 `Mozilla/5.0 (compatible; NanoRSS/{version})`（NodeSeek 的 Cloudflare 规则接受该形式，拒绝伪装 Chrome/Firefox 的声明），仍可在订阅设置中覆盖；清空订阅自己的 UA 时回到该默认值，不跟随全局设置。
-- 网页抓取流程：每次刷新先取排序首页，解析 `li.post-list-item`（跳过置顶，去重键 `id:{帖子 ID}`，规范链接 `/post-{id}-1`），过滤掉已有条目与 tombstone 后，按页面顺序最多取 20 篇未见过的新帖，逐篇抓取帖子页。每篇解析标题、作者、发布时间和首帖 `article.post-content`，与普通 Feed 一样经 `sanitize::html` 清洗并生成摘要；评论不进入正文。解析与清洗走全局 `crate::heavy` 许可，控制瞬时内存。
+- 网页抓取流程：每次刷新先取排序首页，解析 `li.post-list-item`（跳过置顶，去重键 `id:{帖子 ID}`，规范链接 `/post-{id}-1`），过滤掉已有条目与 tombstone。首次成功抓取取首页前 20 篇，并把其中最小的数字帖子 ID 写入 `feeds.nodeseek_cursor`；之后只考虑 ID >= cursor 的未见帖子，因此订阅时首页上更旧的帖子不会回填，首抓失败的帖子（ID >= cursor）与之后的新帖仍会被抓取。每次最多取 20 篇，最多 4 篇并发（`WEB_CONCURRENCY`），每篇解析标题、作者、发布时间和首帖 `article.post-content`，与普通 Feed 一样经 `sanitize::html` 清洗并生成摘要；评论不进入正文。解析与清洗走全局 `crate::heavy` 许可，控制瞬时内存。
+- 抓取首页与帖子页使用 `SafeHttp::get_reusing` 的复用客户端（每主机最多 4 条空闲连接，仅 NodeSeek 批次使用）；普通抓取仍使用不保留空闲连接的客户端。
 - 首页每次刷新都重新解析，不仅凭响应体哈希跳过，否则超过一批的新帖或上次失败的帖子页会因首页未变化而永远不再抓取；首页没有帖子或本批新帖全部抓取失败时按抓取失败记录并退避。成功时保存首页 `body_hash`、`site_url` 与固定标题 `NodeSeek`。
+- 订阅创建 `POST /nodeseek/feeds` 只校验并保存，随后立即返回 201；首次抓取在后台任务运行（`/system/status` 的 `fetching` 可见），失败时删除订阅。已有网页订阅由 0011 迁移按已存条目/墓碑的最小帖子 ID 初始化 cursor。
 - Cookie：仅 `web` 模式可用，可选，最长 8192 字节可打印 ASCII；使用 keyring 以 AAD `feeds` / `cookie_enc` / `{feed_id}` 加密存入 `feeds.cookie_enc`，API 只返回 `nodeseek.has_cookie`，不返回 Cookie 本身。抓取首页与帖子页时通过 `safehttp` 带上该 Cookie，因此登录用户可见的权限帖（内版）也会出现在首页并被抓取。跨源重定向由 `safehttp` 清除 Cookie。`rss` 模式携带非空 Cookie 返回 422 `invalid_cookie`。
-- 添加：`POST /nodeseek/feeds`，请求体 `{ mode: "rss"|"web", cookie?, folder_id?, proxy_mode?, proxy_id? }`；与普通订阅一样同步完成首次抓取，失败则删除订阅并返回 422 `fetch_failed`；重复 URL 返回 409 `duplicate`，非法模式或 Cookie 返回 422。网页抓取的订阅隐藏「测试抓取」和「自动抓取全文」；两者 URL 均不可修改（`url_fixed`）。
+- 添加：`POST /nodeseek/feeds`，请求体 `{ mode: "rss"|"web", cookie?, folder_id?, proxy_mode?, proxy_id? }`；校验并保存后立即返回 201，首次抓取在后台运行，失败则删除订阅；重复 URL 返回 409 `duplicate`，非法模式或 Cookie 返回 422。网页抓取的订阅隐藏「测试抓取」和「自动抓取全文」；两者 URL 均不可修改（`url_fixed`）。
 
 ---
 
@@ -596,7 +599,7 @@ Cache-Control: no-store                        (/api/v1/*)
 | PUT | `/github/token` | `{ token }` → `GET /user` 校验并保存；被拒 → 422 `invalid_token`，GitHub 不可达 → 502 `github_unreachable` |
 | DELETE | `/github/token` | 204 |
 | POST | `/github/repos` | `{ repo, sources: [{kind, branch?}], folder_id?, proxy_mode, proxy_id? }` → 201 子源 Feed 数组；`repo` 为 `owner/repo` 或 github.com URL；重复 → 409 |
-| POST | `/nodeseek/feeds` | `{ mode: "rss"\|"web", cookie?, folder_id?, proxy_mode?, proxy_id? }` → 201 Feed；同步首抓，失败 → 422 `fetch_failed`；重复 URL → 409 `duplicate`；`mode` 非法 → 422 `invalid_mode`，Cookie 非法或 `rss` 携带 Cookie → 422 `invalid_cookie`（§6.4） |
+| POST | `/nodeseek/feeds` | `{ mode: "rss"\|"web", cookie?, folder_id?, proxy_mode?, proxy_id? }` → 201 Feed，首次抓取在后台运行，失败时删除订阅；重复 URL → 409 `duplicate`；`mode` 非法 → 422 `invalid_mode`，Cookie 非法或 `rss` 携带 Cookie → 422 `invalid_cookie`（§6.4） |
 | GET/POST | `/proxies` | `{ name, scheme, host, port, username?, password? }`；密码只写不读（响应仅含 `has_password`） |
 | PATCH/DELETE | `/proxies/{id}` | 删除被 feed 引用或为默认代理 → 409 `in_use` |
 | POST | `/proxies/{id}/test` | 经代理 GET `https://github.com/robots.txt`，返回 `{ ok, status, elapsed_ms, error }` |

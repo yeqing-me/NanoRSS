@@ -25,8 +25,9 @@ pub struct NodeseekBody {
     proxy_id: Option<i64>,
 }
 
-/// Subscribe to NodeSeek through the RSS source or the sorted web front page. The first fetch is owned by
-/// this request; a failed one removes the subscription again, like any other new feed.
+/// Subscribe to NodeSeek through the RSS source or the sorted web front page. The first fetch runs in the
+/// background (like a queued refresh), so the request returns as soon as the subscription is stored; a failed
+/// first fetch removes it again.
 pub async fn add_feed(
     State(state): State<AppState>,
     ApiJson(body): ApiJson<NodeseekBody>,
@@ -78,10 +79,18 @@ pub async fn add_feed(
         })
         .await??;
 
-    let (fetcher, store) = (s.fetcher.clone(), s.store.clone());
-    let fetched =
-        tokio::spawn(async move { first_fetch(&fetcher, &store, id).await }).await.map_err(anyhow::Error::from)??;
-    fetched.map_err(|msg| ApiError::invalid("fetch_failed", msg))?;
     let info = s.store.read(move |c| store_feeds::get(c, id)).await?.ok_or_else(ApiError::not_found)?;
+    let (fetcher, store) = (s.fetcher.clone(), s.store.clone());
+    tokio::spawn(async move {
+        match first_fetch(&fetcher, &store, id).await {
+            Ok(Ok(())) => {}
+            Ok(Err(msg)) => {
+                tracing::warn!(feed = id, error = %msg, "NodeSeek first fetch failed; subscription removed")
+            }
+            Err(e) => {
+                tracing::warn!(feed = id, error = %format!("{e:#}"), "NodeSeek first fetch failed; subscription removed")
+            }
+        }
+    });
     Ok((StatusCode::CREATED, Json(info)))
 }

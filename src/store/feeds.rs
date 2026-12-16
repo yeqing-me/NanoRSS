@@ -477,6 +477,9 @@ pub struct FetchState {
     pub nodeseek_mode: Option<String>,
     /// Sealed Cookie for NodeSeek web scraping (`feeds.cookie_enc`).
     pub cookie_enc: Option<Vec<u8>>,
+    /// Oldest NodeSeek post ID still eligible for web scraping (`feeds.nodeseek_cursor`); lower IDs are old
+    /// posts already on the front page when the subscription started and are not backfilled.
+    pub nodeseek_cursor: Option<i64>,
 }
 
 pub fn fetch_state(conn: &Connection, id: i64) -> anyhow::Result<Option<FetchState>> {
@@ -484,7 +487,7 @@ pub fn fetch_state(conn: &Connection, id: i64) -> anyhow::Result<Option<FetchSta
         .query_row(
             "SELECT id, url, etag, last_modified, proxy_mode, proxy_id, interval_override, ttl_floor,
                     config_rev, error_count, last_success_at, created_at, redirect_to, redirect_count,
-                    kind, body_hash, user_agent, nodeseek_mode, cookie_enc
+                    kind, body_hash, user_agent, nodeseek_mode, cookie_enc, nodeseek_cursor
              FROM feeds WHERE id = ?1 AND enabled = 1",
             [id],
             |r| {
@@ -508,6 +511,7 @@ pub fn fetch_state(conn: &Connection, id: i64) -> anyhow::Result<Option<FetchSta
                     user_agent: r.get(16)?,
                     nodeseek_mode: r.get(17)?,
                     cookie_enc: r.get(18)?,
+                    nodeseek_cursor: r.get(19)?,
                 })
             },
         )

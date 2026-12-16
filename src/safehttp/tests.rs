@@ -462,13 +462,50 @@ async fn proxy_clients_are_cached_per_version() {
     let http = SafeHttp::with_lookup(Policy::default(), opts(), lookup(&[])).unwrap();
     let mut spec = socks_proxy(ProxyScheme::Socks5, "127.0.0.1:1080".parse().unwrap());
     let cached = |h: &SafeHttp| h.proxied.lock().unwrap().get(&1).map(|(v, _)| *v);
-    http.client(Route::Proxy(&spec)).unwrap();
+    http.client(Route::Proxy(&spec), false).unwrap();
     assert_eq!(cached(&http), Some(0));
     spec.updated_at = 7;
-    http.client(Route::Proxy(&spec)).unwrap();
+    http.client(Route::Proxy(&spec), false).unwrap();
     assert_eq!(cached(&http), Some(7), "editing a proxy rebuilds its client");
     http.forget_proxy(1);
     assert_eq!(cached(&http), None);
+}
+
+#[tokio::test]
+async fn reusing_client_reuses_keepalive_connections() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let accepts = Arc::new(AtomicUsize::new(0));
+    let count = accepts.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = listener.accept().await.unwrap();
+            count.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                loop {
+                    let head = crate::testutil::read_head(&mut s).await;
+                    if head.is_empty() {
+                        break;
+                    }
+                    let out = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok";
+                    if s.write_all(out).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    let policy = Policy { allow_ports: vec![addr.port()] };
+    let http = SafeHttp::for_tests(policy, opts(), &[("site.test", "127.0.0.1")]);
+    let u = url(&format!("http://site.test:{}/page", addr.port()));
+    let request = || Request::get(u.clone());
+    http.get(Route::Direct, request()).await.unwrap();
+    http.get(Route::Direct, request()).await.unwrap();
+    assert_eq!(accepts.load(Ordering::SeqCst), 2, "ordinary fetches keep no idle connections");
+    http.get_reusing(Route::Direct, request()).await.unwrap();
+    http.get_reusing(Route::Direct, request()).await.unwrap();
+    assert_eq!(accepts.load(Ordering::SeqCst), 3, "the reusing client keeps the connection alive");
 }
 
 // ---- misc ----------------------------------------------------------------------

@@ -35,6 +35,8 @@ pub const MAX_REDIRECTS: usize = 3;
 const ERROR_BODY: usize = 64 << 10;
 /// Most memory reserved up front from a `Content-Length`, which the server may not honour.
 const INITIAL_CAPACITY: usize = 64 << 10;
+/// Idle connections kept per host by the opt-in reusing client (NodeSeek's batch of same-host pages).
+const REUSE_IDLE_PER_HOST: usize = 4;
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -216,6 +218,9 @@ pub struct SafeHttp {
     direct: Client,
     /// proxy id -> (updated_at, client)
     proxied: Mutex<HashMap<i64, (i64, Client)>>,
+    /// A second client pair that keeps a few idle connections per host for batched same-host fetches.
+    reuse_direct: Client,
+    reuse_proxied: Mutex<HashMap<i64, (i64, Client)>>,
 }
 
 impl SafeHttp {
@@ -231,8 +236,17 @@ impl SafeHttp {
         // (docs/design.md §13). The provider itself is unchanged.
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let direct = build_client(&opts, &lookup, None)?;
-        Ok(Self { policy: Arc::new(policy), opts, lookup, direct, proxied: Mutex::default() })
+        let direct = build_client(&opts, &lookup, None, 0)?;
+        let reuse_direct = build_client(&opts, &lookup, None, REUSE_IDLE_PER_HOST)?;
+        Ok(Self {
+            policy: Arc::new(policy),
+            opts,
+            lookup,
+            direct,
+            proxied: Mutex::default(),
+            reuse_direct,
+            reuse_proxied: Mutex::default(),
+        })
     }
 
     /// Client with static DNS (`("host", "ip[,ip...]")`) for tests.
@@ -249,29 +263,43 @@ impl SafeHttp {
     /// Drop the cached client of a deleted proxy.
     pub fn forget_proxy(&self, id: i64) {
         self.proxied.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        self.reuse_proxied.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
     }
 
-    fn client(&self, route: Route<'_>) -> Result<Client, Error> {
-        let Route::Proxy(spec) = route else { return Ok(self.direct.clone()) };
-        let mut cache = self.proxied.lock().unwrap_or_else(|e| e.into_inner());
+    fn client(&self, route: Route<'_>, reuse: bool) -> Result<Client, Error> {
+        let Route::Proxy(spec) = route else {
+            return Ok(if reuse { self.reuse_direct.clone() } else { self.direct.clone() });
+        };
+        let (cache, idle) = if reuse { (&self.reuse_proxied, REUSE_IDLE_PER_HOST) } else { (&self.proxied, 0) };
+        let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((version, client)) = cache.get(&spec.id)
             && *version == spec.updated_at
         {
             return Ok(client.clone());
         }
-        let client = build_client(&self.opts, &self.lookup, Some(spec))?;
+        let client = build_client(&self.opts, &self.lookup, Some(spec), idle)?;
         cache.insert(spec.id, (spec.updated_at, client.clone()));
         Ok(client)
     }
 
     /// One request and its redirects, all within [`Options::timeout`].
     pub async fn get(&self, route: Route<'_>, req: Request) -> Result<Fetched, Error> {
-        let deadline = tokio::time::Instant::now() + self.opts.timeout;
-        tokio::time::timeout_at(deadline, self.follow(route, req)).await.map_err(|_| Error::Timeout)?
+        self.get_with(route, req, false).await
     }
 
-    async fn follow(&self, route: Route<'_>, req: Request) -> Result<Fetched, Error> {
-        let client = self.client(route)?;
+    /// Like [`Self::get`], but keeps up to [`REUSE_IDLE_PER_HOST`] idle connections per host so a batch of
+    /// same-host pages does not pay a fresh TLS handshake for every page.
+    pub async fn get_reusing(&self, route: Route<'_>, req: Request) -> Result<Fetched, Error> {
+        self.get_with(route, req, true).await
+    }
+
+    async fn get_with(&self, route: Route<'_>, req: Request, reuse: bool) -> Result<Fetched, Error> {
+        let deadline = tokio::time::Instant::now() + self.opts.timeout;
+        tokio::time::timeout_at(deadline, self.follow(route, req, reuse)).await.map_err(|_| Error::Timeout)?
+    }
+
+    async fn follow(&self, route: Route<'_>, req: Request, reuse: bool) -> Result<Fetched, Error> {
+        let client = self.client(route, reuse)?;
         let origin = req.url.origin();
         let mut url = req.url;
         let mut extra = req.headers;
@@ -328,7 +356,12 @@ impl SafeHttp {
     }
 }
 
-fn build_client(opts: &Options, lookup: &Lookup, proxy: Option<&ProxySpec>) -> Result<Client, Error> {
+fn build_client(
+    opts: &Options,
+    lookup: &Lookup,
+    proxy: Option<&ProxySpec>,
+    idle_per_host: usize,
+) -> Result<Client, Error> {
     let resolver = Resolver::new(lookup.clone());
     // `no_proxy` first: it clears system/env proxies; `proxy` below re-adds ours.
     let mut builder = Client::builder()
@@ -339,9 +372,9 @@ fn build_client(opts: &Options, lookup: &Lookup, proxy: Option<&ProxySpec>) -> R
         .timeout(opts.timeout)
         .user_agent(opts.user_agent.clone())
         .http1_only()
-        // No idle connections: a feed's next fetch is minutes away, and a pooled connection keeps its buffers
-        // (about 3 MiB over 40 hosts in the load test).
-        .pool_max_idle_per_host(0);
+        // Ordinary feed fetches keep no idle connections (about 3 MiB over 40 hosts in the load test); the
+        // reusing client below opts in for same-host batches.
+        .pool_max_idle_per_host(idle_per_host);
     if let Some(p) = proxy {
         let host = if p.host.contains(':') { format!("[{}]", p.host) } else { p.host.clone() };
         let mut px = reqwest::Proxy::all(format!("{}://{host}:{}", p.scheme.as_str(), p.port))

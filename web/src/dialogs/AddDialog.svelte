@@ -116,6 +116,8 @@
         if (nsMode === 'web' && cookie.trim()) body.cookie = cookie.trim();
         const feed = await api<Feed>('POST', '/nodeseek/feeds', body);
         if (epoch !== sessionEpoch) return;
+        // the server fetches the first batch in the background; follow it so the row turns to its result
+        data.watchFetches();
         done([feed], tr('已订阅 {name}', { name: feed.title }), mine());
       } catch (e) {
         if (!mine()) return;
