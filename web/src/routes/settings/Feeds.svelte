@@ -244,15 +244,15 @@
   >
   <span class="sr" id="ff-folder-label">{trc('field', '文件夹')}</span>
   <Dropdown id="ff-folder" cls="dd--filter" options={folderFilter} bind:value={folder} onchange={() => edit(null)} />
-  <!-- "All" needs no number (the page header has it); the problem count sits in a badge of fixed minimum width -->
   <div class="tabs" role="group" aria-label={tr('状态')}>
     <button type="button" class="tabs__item" aria-pressed={!problemsOnly} onclick={() => (kept = null)}>{tr('全部')}</button>
-    <button type="button" class="tabs__item" aria-pressed={problemsOnly} onclick={() => (kept = problemIds(data.feeds))}
-      >{tr('异常')}<!-- the badge keeps its place when there is nothing to count, so the bar never changes width --><span
-        class="tabs__badge"
-        class:is-empty={!data.problems.length}
-        aria-hidden={!data.problems.length || undefined}>{data.problems.length}</span
-      ></button
+    <button
+      type="button"
+      class="tabs__item"
+      aria-pressed={problemsOnly}
+      aria-label={data.problems.length ? tr('{n} 个订阅异常', { n: data.problems.length }) : undefined}
+      onclick={() => (kept = problemIds(data.feeds))}
+      >{tr('异常')}{#if data.problems.length}<span class="tabs__dot" aria-hidden="true"></span>{/if}</button
     >
   </div>
 </div>

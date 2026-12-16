@@ -1,7 +1,7 @@
 //! End-to-end tests against in-process HTTP and SOCKS5 servers.
 //!
 //! Includes the M1 spike: reqwest's `socks5` route must resolve names with
-//! our guarded resolver and send only the checked IP to the proxy.
+//! our resolver and send the resolved IP to the proxy.
 
 use super::*;
 use crate::testutil::{header, http_server, read_head, resp};
@@ -88,8 +88,7 @@ async fn socks5_server() -> (SocketAddr, mpsc::UnboundedReceiver<Target>) {
 }
 
 fn socks_proxy(scheme: ProxyScheme, addr: SocketAddr) -> ProxySpec {
-    // Host name on purpose: proves the proxy's own name is exempt from the
-    // private-address policy while targets are not.
+    // Host name on purpose: proves a proxy named `localhost` is reachable.
     ProxySpec {
         id: 1,
         updated_at: 0,
@@ -104,7 +103,7 @@ fn socks_proxy(scheme: ProxyScheme, addr: SocketAddr) -> ProxySpec {
 // ---- M1 spike / acceptance -------------------------------------------------
 
 #[tokio::test]
-async fn socks5_resolves_locally_and_sends_only_the_checked_ip() {
+async fn socks5_resolves_locally_and_sends_the_resolved_ip() {
     let (proxy, mut seen) = socks5_server().await;
     let http = SafeHttp::with_lookup(
         Policy::default(),
@@ -120,20 +119,21 @@ async fn socks5_resolves_locally_and_sends_only_the_checked_ip() {
 }
 
 #[tokio::test]
-async fn socks5_refuses_names_resolving_to_private_addresses() {
+async fn socks5_allows_private_and_loopback_addresses() {
     let (proxy, mut seen) = socks5_server().await;
     let http = SafeHttp::with_lookup(
         Policy::default(),
         opts(),
-        lookup(&[("localhost", "127.0.0.1"), ("evil.test", "127.0.0.1"), ("mixed.test", "93.184.215.14,10.0.0.1")]),
+        lookup(&[("localhost", "127.0.0.1"), ("lan.test", "10.0.0.1")]),
     )
     .unwrap();
     let spec = socks_proxy(ProxyScheme::Socks5, proxy);
-    for target in ["http://evil.test/", "http://mixed.test/", "http://127.0.0.1/", "http://[::1]/"] {
-        let err = http.get(Route::Proxy(&spec), Request::get(url(target))).await.unwrap_err();
-        assert!(matches!(err, Error::Denied(_)), "{target}: {err:?}");
+    for (target, expected) in [("http://lan.test/", "10.0.0.1:80"), ("http://127.0.0.1/", "127.0.0.1:80")] {
+        let got = http.get(Route::Proxy(&spec), Request::get(url(target))).await.unwrap();
+        assert_eq!(got.body, b"ok");
+        let expected: SocketAddr = expected.parse().unwrap();
+        assert_eq!(seen.recv().await.unwrap(), Target::Ip(expected), "{target}");
     }
-    assert!(seen.try_recv().is_err(), "no CONNECT may reach the proxy");
 }
 
 #[tokio::test]
@@ -149,33 +149,6 @@ async fn socks5h_leaves_resolution_to_the_proxy() {
     let got = http.get(Route::Proxy(&spec), Request::get(url("http://evil.test/"))).await.unwrap();
     assert_eq!(got.body, b"ok");
     assert_eq!(seen.recv().await.unwrap(), Target::Domain("evil.test".into(), 80));
-    // URL-level checks still apply on remote-DNS routes.
-    let err = http.get(Route::Proxy(&spec), Request::get(url("http://127.0.0.1/"))).await.unwrap_err();
-    assert!(matches!(err, Error::Denied(_)), "{err:?}");
-}
-
-#[tokio::test]
-async fn proxy_host_exemption_never_covers_targets() {
-    let (proxy, mut seen) = socks5_server().await;
-    let http = SafeHttp::with_lookup(
-        Policy::default(),
-        opts(),
-        lookup(&[("sidecar.test", "127.0.0.1"), ("feed.test", "93.184.215.14")]),
-    )
-    .unwrap();
-    let spec = ProxySpec { host: "sidecar.test".into(), ..socks_proxy(ProxyScheme::Socks5, proxy) };
-    // The private proxy itself is reachable ...
-    http.get(Route::Proxy(&spec), Request::get(url("http://feed.test/rss"))).await.unwrap();
-    assert_eq!(seen.recv().await.unwrap(), Target::Ip("93.184.215.14:80".parse().unwrap()));
-    // ... but its exempt name is not a fetchable target, on any scheme.
-    for scheme in [ProxyScheme::Socks5, ProxyScheme::Socks5h] {
-        let spec = ProxySpec { scheme, ..spec.clone() };
-        for target in ["http://sidecar.test/", "https://SIDECAR.test./x"] {
-            let err = http.get(Route::Proxy(&spec), Request::get(url(target))).await.unwrap_err();
-            assert!(matches!(err, Error::Denied(Denied::ProxyHost)), "{target}: {err:?}");
-        }
-    }
-    assert!(seen.try_recv().is_err(), "no CONNECT may reach the proxy");
 }
 
 #[tokio::test]
@@ -196,28 +169,15 @@ async fn proxy_failure_is_an_error_not_a_direct_fallback() {
 // ---- direct route ------------------------------------------------------------
 
 #[tokio::test]
-async fn direct_refuses_private_destinations() {
-    let http = SafeHttp::with_lookup(
-        Policy::default(),
-        opts(),
-        lookup(&[("evil.test", "10.0.0.1"), ("mixed.test", "93.184.215.14,127.0.0.1"), ("v6.test", "fe80::1")]),
-    )
-    .unwrap();
-    for target in [
-        "http://evil.test/",
-        "http://mixed.test/",
-        "http://v6.test/",
-        "http://127.0.0.1/",
-        "http://[::ffff:10.0.0.1]/",
-        "http://localhost/",
-        "http://169.254.169.254/latest/meta-data/",
-    ] {
-        let err = http.get(Route::Direct, Request::get(url(target))).await.unwrap_err();
-        assert!(matches!(err, Error::Denied(_)), "{target}: {err:?}");
+async fn direct_reaches_loopback_destinations() {
+    let (http, port) = local().await;
+    for host in ["a.test", "127.0.0.1"] {
+        let got = http.get(Route::Direct, Request::get(url(&format!("http://{host}:{port}/feed")))).await.unwrap();
+        assert_eq!(got.body, b"<rss/>", "{host}");
     }
 }
 
-/// Local test server reachable only because the policy re-opens loopback.
+/// Local test server.
 async fn local() -> (SafeHttp, u16) {
     local_with(opts()).await
 }
@@ -233,7 +193,7 @@ async fn local_with(opts: Options) -> (SafeHttp, u16) {
             "/temp" => resp("302 Found", "Location: /old\r\n", b""),
             "/loop" => resp("301 Moved Permanently", "Location: /loop\r\n", b""),
             "/nolocation" => resp("302 Found", "", b""),
-            "/escape" => resp("302 Found", "Location: http://169.254.169.254/\r\n", b""),
+            "/escape" => resp("302 Found", "Location: ftp://example.com/\r\n", b""),
             "/cross" => {
                 let other = host.replace("a.test", "b.test");
                 resp("302 Found", &format!("Location: http://{other}/echo\r\n"), b"")
@@ -275,7 +235,7 @@ async fn local_with(opts: Options) -> (SafeHttp, u16) {
         })
     })
     .await;
-    let policy = Policy { allow_cidrs: vec!["127.0.0.0/8".parse().unwrap()], allow_ports: vec![addr.port()] };
+    let policy = Policy { allow_ports: vec![addr.port()] };
     let http =
         SafeHttp::with_lookup(policy, opts, lookup(&[("a.test", "127.0.0.1"), ("b.test", "127.0.0.1")])).unwrap();
     (http, addr.port())
@@ -440,25 +400,13 @@ async fn one_deadline_covers_the_whole_redirect_chain() {
             });
         }
     });
-    let policy = Policy { allow_cidrs: vec!["127.0.0.0/8".parse().unwrap()], allow_ports: vec![port] };
+    let policy = Policy { allow_ports: vec![port] };
     let opts = Options { timeout: Duration::from_millis(300), ..opts() };
     let http = SafeHttp::with_lookup(policy, opts, lookup(&[("a.test", "127.0.0.1")])).unwrap();
     let one = http.get(Route::Direct, Request::get(url(&format!("http://a.test:{port}/3")))).await.unwrap();
     assert_eq!(one.body, b"done");
     let err = http.get(Route::Direct, Request::get(url(&format!("http://a.test:{port}/0")))).await.unwrap_err();
     assert!(matches!(err, Error::Timeout), "{err:?}");
-}
-
-#[test]
-fn localhost_is_reachable_only_when_loopback_is_allowed() {
-    let at = url("http://localhost/feed");
-    assert!(matches!(Policy::default().check_url(&at), Err(Denied::LocalName)));
-    let open = Policy { allow_cidrs: vec!["127.0.0.0/8".parse().unwrap()], ..Policy::default() };
-    assert_eq!(open.check_url(&at), Ok(()));
-    let v6 = Policy { allow_cidrs: vec!["::1/128".parse().unwrap()], ..Policy::default() };
-    assert_eq!(v6.check_url(&url("http://app.localhost/")), Ok(()));
-    let lan = Policy { allow_cidrs: vec!["192.168.0.0/16".parse().unwrap()], ..Policy::default() };
-    assert!(lan.check_url(&at).is_err());
 }
 
 /// Fake HTTP forward proxy: records each request head, answers `/old` with a redirect to `/feed` and anything

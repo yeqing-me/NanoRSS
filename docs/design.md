@@ -13,7 +13,7 @@
 ### 1.1 目标
 - 单用户登录（首启一次性 setup token）。
 - 订阅普通 Feed（RSS 0.9x/1.0/2.0、Atom、JSON Feed），一级文件夹。
-- 安全抓取：唯一出站入口 `safehttp`，SSRF 连接时校验，体积/时间上限。
+- 安全抓取：唯一出站入口 `safehttp`，URL 与端口校验，体积/时间上限。
 - 自适应调度、条件请求、退避、自动暂停、去重、保留策略。
 - 命名代理（HTTP/HTTPS/SOCKS5/SOCKS5h），全局默认 + 每 Feed 选择，fail-closed。
 - GitHub 仓库源（releases/commits/tags 子源）+ 单个全局 Token。
@@ -117,7 +117,6 @@
 | `FETCH_PER_HOST` | `2` | 单主机并发 |
 | `FETCH_TIMEOUT` | `20s` | 单请求总超时 |
 | `FETCH_MAX_BODY` | `15MiB` | 解压后最大响应体 |
-| `FETCH_ALLOW_CIDRS` | 空 | 允许访问的私网 CIDR，逗号分隔（默认一律拒绝私网目标） |
 | `FETCH_ALLOW_PORTS` | 空 | 在 80/443 之外额外允许的目标端口，逗号分隔 |
 | `LOG` | `info` | tracing 过滤表达式 |
 | `LOG_FORMAT` | `text` | `text` / `json` |
@@ -387,18 +386,17 @@ safehttp.get(url, proxy, {If-None-Match, If-Modified-Since})
   4xx/5xx/网络错误 → 退避（§5.2）
 ```
 
-### 5.4 safehttp（SSRF 防护核心）
-- 只允许 `http`/`https`；端口默认仅 80/443（`FETCH_ALLOW_PORTS` 追加）；URL ≤ 8 KiB；拒绝 userinfo；拒绝 `localhost`/`*.localhost` 主机名。
-- **地址判定**：IPv4-mapped、NAT64 `64:ff9b::/96`、6to4 `2002::/16` 先解出内嵌 IPv4 再判定；IPv6 只放行 `2000::/3` 中除 `2001::/23`（含 Teredo）、`2001:db8::/32`、`3fff::/20` 以外的地址（`64:ff9b:1::/48` 等其余一律拒绝）；按 IANA Special-Purpose Registry 中 “Globally Reachable = False” 全量拒绝（含 `0/8`、`10/8`、`100.64/10`、`127/8`、`169.254/16`、`172.16/12`、`192.0.0/24`、`192.168/16`、`198.18/15`、文档网段、`224/4`、`240/4`、`::1`、`fc00::/7`、`fe80::/10`、`fec0::/10`、`ff00::/8` 等）及显式云元数据地址（`168.63.129.16`、`100.100.100.200` 等）。表以常量维护并有单元测试矩阵。`FETCH_ALLOW_CIDRS` 可显式放行。
-- **直连**：reqwest 自定义 `dns_resolver`：解析 A/AAAA → 任一地址不合规即整体拒绝 → 只把合规地址交给连接器（连接用已校验 IP，SNI/Host 保持原域名，杜绝 DNS rebinding）。URL 主机为 IP 字面量时在请求前直接校验。
+### 5.4 safehttp（出站抓取）
+- 只允许 `http`/`https`；端口默认仅 80/443（`FETCH_ALLOW_PORTS` 追加）；URL ≤ 8 KiB；拒绝 userinfo。目标地址不做限制（回环、私网、链路本地与云元数据地址均可访问），网络访问控制由部署方负责。
+- **直连**：reqwest 自定义 `dns_resolver`：解析 A/AAAA 并把结果交给连接器（SNI/Host 保持原域名）；空结果视为错误。
 - **重定向**：自定义 `redirect::Policy`，≤ 3 跳，每跳重新校验 URL；跨主机时 reqwest 默认剥离 `Authorization`/`Cookie`。
-- **代理**（命名代理实体；代理地址本身允许是私网，例如 `127.0.0.1:1080`、同 compose 网络的 sidecar）：
-  - `http`/`https`：目标主机名由代理解析 → 应用只能做主机名/字面量 IP 校验，UI 标注“私网防护边界在代理侧”。
-  - `socks5`：**本地解析 + 校验后以 IP 发送给代理**（真正的 local-DNS 语义）。
-  - `socks5h`：代理端解析（防 DNS 污染/泄露）；同 http 代理，仅主机名级校验 + UI 提示。
+- **代理**（命名代理实体；例如 `127.0.0.1:1080`、同 compose 网络的 sidecar）：
+  - `http`/`https`：目标主机名由代理解析，应用做 URL 校验。
+  - `socks5`：**本地解析并以 IP 发送给代理**（真正的 local-DNS 语义）。
+  - `socks5h`：代理端解析（防 DNS 污染/泄露），URL 校验同 http 代理。
   - 失败 fail-closed，绝不静默直连。
   - 实现：每个代理配置一个缓存的 `reqwest::Client`（键 = proxy_id + updated_at）。
-  - ✅ **M1 Spike 结论**：reqwest 0.13.5 的 `socks5://` 模式在连接代理前调用 client 的自定义 `dns_resolver`，并以解析出的 IP（ATYP=1/4）发起 CONNECT；`socks5h` 发送域名（ATYP=3）。两点约束已落实：① resolver 绝不返回空列表（否则 reqwest 回退为把主机名交给代理）；② 代理自身主机名也经同一 resolver 解析，故对其豁免（代理可位于 localhost/私网 sidecar）；为使豁免只覆盖“连接代理”这一步，`SafeHttp::get` 拒绝以代理主机名为目标的 URL（含重定向跳，`Denied::ProxyHost`）。测试 `src/safehttp/tests.rs` 用进程内假 SOCKS5 服务器验证：内网域名在到达代理前被拒、代理只收到已校验 IP。
+  - ✅ **M1 Spike 结论**：reqwest 0.13.5 的 `socks5://` 模式在连接代理前调用 client 的自定义 `dns_resolver`，并以解析出的 IP（ATYP=1/4）发起 CONNECT；`socks5h` 发送域名（ATYP=3）。约束：resolver 绝不返回空列表（否则 reqwest 回退为把主机名交给代理）。测试 `src/safehttp/tests.rs` 用进程内假 SOCKS5 服务器验证：`socks5` 把解析出的 IP 交给代理，`socks5h` 发送域名。
   - 重定向改为**手动跟随**（`redirect::Policy::none()`）：每跳 `check_url`；离开原 origin 时丢弃全部附加请求头（含 `Authorization`、条件请求头）；全部为 301/308 时标记 `permanent_redirect`。
 - **资源限制**：连接 10 s、总 20 s（可配）、响应头 64 KiB、解压后 body 上限（流式计数）、gzip/br/deflate 解压。
 - **请求头**：不发送 Cookie；不发送 Referer。
@@ -754,11 +752,11 @@ NanoRSS/
 ### 11.4 测试策略
 | 层 | 内容 |
 |---|---|
-| 单元 | 地址分类矩阵（含 NAT64/映射/元数据）、间隔计算、去重键、清洗白名单（含 XSS 语料）、Sealed 编解码、游标 |
-| 集成 | 内存 SQLite + 本地 `axum` 假源：304、429+Retry-After、重定向到内网、DNS 指向 127.0.0.1、超大 body、DOCTYPE 拒绝、tombstone 防复活 |
+| 单元 | URL 校验（scheme/端口/长度/userinfo）、间隔计算、去重键、清洗白名单（含 XSS 语料）、Sealed 编解码、游标 |
+| 集成 | 内存 SQLite + 本地 `axum` 假源：304、429+Retry-After、重定向逐跳校验、本地地址抓取、超大 body、DOCTYPE 拒绝、tombstone 防复活 |
 | API | 会话/CSRF/Origin、setup 一次性、限速、公开页不泄露字段（快照测试） |
 | 前端 | `svelte-check` 类型检查；状态模型用 `node --test`（`web/src/lib/model/*.test.ts`，不引入测试框架）；浏览器端到端用 Playwright（`e2e/`） |
-| 性质 | `proptest`：空 Atom 文本、DTD 序言、调度边界、SSRF 地址分类、`redact`、清洗输出（详见 `docs/testing.md`） |
+| 性质 | `proptest`：空 Atom 文本、DTD 序言、调度边界、`redact`、清洗输出（详见 `docs/testing.md`） |
 | 手工 | Docker 只读根启动、SOCKS5（本地 `microsocks`/`dante` 容器）联调 |
 
 架构边界由机制强制，而非靠文字约定：`clippy.toml`（测试之外禁 `unwrap_used`/`todo`/`dbg_macro`/`unimplemented`）、`src/arch_tests.rs`（仅经 `safehttp` 出站、仅用 pnpm、Actions/Dockerfile SHA 固定、迁移编号连续、README 同步）与前端 `purity.test.ts` / `html.test.ts` / `a11y.test.ts`。
@@ -822,11 +820,9 @@ v0.1 的实施顺序，全部达成；保留作为各模块验收标准的出处
 | P0 项 | 状态 | 落点 |
 |---|---|---|
 | 出站统一走 `safehttp`，仅 http/https，默认 80/443 | ✅ | `src/safehttp/`；GitHub REST、抓取、代理测试均经此 |
-| 拒绝非全局地址（Unmap、NAT64、CGNAT、link-local、metadata） | ✅ | `safehttp` 地址分类矩阵测试 |
-| 连接已校验 IP、保留 SNI/证书校验、防 DNS rebinding | ✅ | 自定义 resolver 在连接时校验；`socks5` 本地解析同样经过 |
 | 重定向逐跳复检、≤ 3 次、跨源删认证头 | ✅ | `MAX_REDIRECTS = 3`；GitHub Token 跨源丢弃测试 |
 | 网络层阻断私网/metadata，不用 host 网络、不挂 docker.sock | 🟡 | compose 默认 bridge 网络、无 socket；网络层 ACL 由部署方配置（README 说明） |
-| SOCKS5 仅全局可信配置；`socks5`/`socks5h` DNS 边界 | ✅ | 代理只能由管理员配置；代理主机本身豁免地址检查，但不能作为抓取目标；目标地址在 `socks5` 下仍校验；`socks5h` 由代理解析（推荐 warpsocks） |
+| SOCKS5 仅全局可信配置；`socks5`/`socks5h` DNS 边界 | ✅ | 代理只能由管理员配置；`socks5` 本地解析并把 IP 交给代理；`socks5h` 由代理解析（推荐 warpsocks） |
 | 体积/时间/并发上限 | ✅ | body 上限（压缩前后）、超时、抓取并发、条目数 `MAX_ENTRIES` |
 | XML 拒绝 DTD 内部子集/实体 | ✅ | 解析前预扫描（§13） |
 | HTML allowlist 清洗 | ✅ | ammonia，含 XSS 语料测试 |
@@ -846,5 +842,5 @@ v0.1 的实施顺序，全部达成；保留作为各模块验收标准的出处
 | SBOM + provenance；镜像签名；compose digest 固定 | 🟡 | 发布镜像附 SBOM 与 provenance（buildx attestations）；cosign 签名 ⏭ 规划中 / 未排期；README 建议生产环境按 digest 固定 |
 | 依赖漏洞扫描、锁文件、Actions 最小权限与 SHA 固定 | ✅ | cargo-deny（advisories）、`pnpm audit`、Dependabot 告警与安全更新、`Cargo.lock`/`pnpm-lock.yaml`、全部 Action 按 SHA 固定，`permissions: contents: read` |
 | 代码扫描、密钥扫描、私密漏洞报告 | ✅ | `codeql.yml`（Rust、TypeScript、workflow；PR、`master` 推送、每周）；GitHub 密钥扫描与推送保护；`SECURITY.md` |
-| SSRF/XSS/认证/资源限制/公开页泄露测试 | ✅ | 各模块测试；规模预算另有 `scale` 任务（§1.3） |
+| XSS/认证/资源限制/公开页泄露测试 | ✅ | 各模块测试；规模预算另有 `scale` 任务（§1.3） |
 

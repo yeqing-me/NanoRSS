@@ -64,8 +64,6 @@ async function startOnPort(o: StartOptions, port: number): Promise<Instance> {
     NANORSS_LISTEN: `127.0.0.1:${port}`,
     NANORSS_LOG: 'info',
     NANORSS_LOG_FORMAT: 'json',
-    // the made-up web is on this machine, which the fetcher refuses unless told otherwise
-    NANORSS_FETCH_ALLOW_CIDRS: '127.0.0.0/8',
     NANORSS_FETCH_ALLOW_PORTS: ['80', '443', ...(o.allowPorts ?? []).map(String)].join(','),
   };
   const t0 = performance.now();

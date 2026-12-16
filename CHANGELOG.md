@@ -8,19 +8,33 @@ All notable changes are recorded here, in English and Chinese. Versions follow [
 
 ### English
 
+**Changed**
+- Fetching no longer filters destination addresses: loopback, private, link-local and cloud metadata addresses are allowed, and the `FETCH_ALLOW_CIDRS` setting is removed. URL scheme and port checks and redirect re-validation remain.
+
+**Fixed**
+- Feeds settings: the 「All」 and 「Problems」 tabs have the same width with centred labels, and a small dot in the corner of 「Problems」 marks feeds with problems.
+
 **Performance**
 - SQLite now allocates through mimalloc like the rest of the server. On musl's own allocator its page-sized blocks fragmented the heap and kept two or three MiB of freed memory resident after a refresh of every feed; peak memory under the CI load drops from about 30 MiB to about 24 MiB, and memory after the load settles drops by about 6 MiB.
 
 **Development**
 - The memory load gate is judged on the median of five runs instead of three.
+- The Vite dev server rewrites `Origin` to the backend's origin (`http://localhost:8080`) on proxied requests.
 
 ### 中文
+
+**变更**
+- 抓取不再过滤目标地址: 回环、私网、链路本地与云元数据地址均可访问, `FETCH_ALLOW_CIDRS` 配置项移除; URL 协议/端口校验与重定向复检保留。
+
+**修复**
+- 订阅设置页: 「全部」和「异常」标签等宽且文字居中，有异常时在「异常」右上角显示一个小红点。
 
 **性能**
 - SQLite 改为与服务其余部分一样经 mimalloc 分配内存。此前它用 musl 自带的分配器，约一页大小的块把堆打碎，全部订阅更新一轮后有两三 MiB 已释放的内存一直常驻；CI 负载下的峰值内存由约 30 MiB 降到约 24 MiB，负载结束后的常驻内存降约 6 MiB。
 
 **开发**
 - 内存负载门槛改为按五次运行的中位数判定（原为三次）。
+- Vite 开发服务器把代理请求的 `Origin` 改写为后端来源（`http://localhost:8080`）。
 
 ## [0.2.7] - 2026-12-15
 

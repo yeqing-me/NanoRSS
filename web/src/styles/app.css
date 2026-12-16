@@ -224,10 +224,8 @@ kbd + kbd { margin-left: var(--s1); }
 .tabs__item { cursor: pointer; user-select: none; }
 .tabs__radio { position: absolute; inset: 0; margin: 0; opacity: 0; appearance: none; cursor: pointer; }
 .tabs__item:has(.tabs__radio:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
-/* a count on a tab is a badge with a fixed minimum width: one or two digits never resize the control */
-.tabs__badge { display: inline-grid; place-items: center; min-width: 1.25rem; height: 1.125rem; padding: 0 var(--s1); border-radius: var(--r-full); background: var(--danger-wash); color: var(--danger); font-size: var(--fs-xs); font-weight: var(--fw-semibold); line-height: 1; }
-/* nothing to count: the badge is unseen but keeps its place, so the tab never changes width */
-.tabs__badge.is-empty { visibility: hidden; }
+/* a dot marks a tab with problems; it sits in the corner so the label stays centred */
+.tabs__dot { position: absolute; top: var(--s1); inset-inline-end: var(--s15); width: 0.375rem; height: 0.375rem; border-radius: var(--r-full); background: var(--danger); }
 
 /* ---------- forms ----------
  * No browser-drawn widgets: selects are our own listbox popover (.dd),
@@ -959,6 +957,8 @@ html:has(.savebar.is-dirty) { scroll-padding-bottom: calc(var(--control-h) + var
 .slug { display: flex; flex-wrap: wrap; gap: var(--s2); }
 
 .filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+/* both status tabs take the wider one's width, with or without a count badge */
+.filterbar .tabs { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
 .filterbar > .input { flex: 1 1 14rem; width: auto; }
 .pagehead + .filterbar, .inlineform + .table, .inlineform + .empty { --flow: var(--s5); }
 .filterbar + .table, .filterbar + .empty { --flow: var(--s3); }

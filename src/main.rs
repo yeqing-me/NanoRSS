@@ -230,11 +230,7 @@ fn serve() -> anyhow::Result<()> {
         });
 
         let fetch_policy = config.fetch.policy();
-        tracing::info!(
-            allow_cidrs = ?fetch_policy.allow_cidrs.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            allow_ports = ?fetch_policy.allow_ports,
-            "fetch policy"
-        );
+        tracing::info!(allow_ports = ?fetch_policy.allow_ports, "fetch policy");
         let http = Arc::new(safehttp::SafeHttp::new(fetch_policy, config.fetch.options())?);
         // Bound first: an address already in use fails the start before any feed is fetched or written.
         let listener = tokio::net::TcpListener::bind(config.listen).await?;

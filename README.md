@@ -25,7 +25,7 @@ Dark theme, the phone layout, and a public page.
   - ≤ 30 MiB peak memory while fetching 120 feeds, extracting full text and signing in;
   - ≤ 300 ms cold start.
 - **Safe fetching.** Every outbound request goes through one HTTP client, `safehttp`:
-  - each connection's IP is checked against SSRF and DNS rebinding;
+  - only `http`/`https` and the configured ports are allowed;
   - every redirect hop is re-validated;
   - size and time limits apply.
 
@@ -221,12 +221,12 @@ The interval adapts to how often a feed actually updates (5 minutes to 24 hours)
 flowchart LR
   feed["Feed"] --> mode{"Network setting"}
   mode -- "Use default" --> def{"Default proxy set?"}
-  def -- no --> direct["Direct: resolve + check every IP, connect to the checked IP"]
+  def -- no --> direct["Direct: resolve and connect"]
   def -- yes --> proxy
   mode -- "Direct" --> direct
   mode -- "Named proxy" --> proxy{"Proxy type"}
-  proxy -- "socks5" --> local["Resolve and check locally, send the IP to the proxy"]
-  proxy -- "socks5h / http(s)" --> remote["Proxy resolves the name; hostname-level check only"]
+  proxy -- "socks5" --> local["Resolve locally, send the IP to the proxy"]
+  proxy -- "socks5h / http(s)" --> remote["Proxy resolves the name"]
   local & remote --> failclosed["Proxy down → fetch fails (never direct)"]
 ```
 
@@ -245,7 +245,6 @@ Environment variables (all prefixed `NANORSS_`):
 | `FETCH_CONCURRENCY` / `FETCH_PER_HOST` | `4` / `2` | Global / per-host fetch concurrency |
 | `FETCH_TIMEOUT` | `20s` | Per-request timeout |
 | `FETCH_MAX_BODY` | `15MiB` | Maximum decompressed body |
-| `FETCH_ALLOW_CIDRS` | empty | Private ranges you allow fetching from (all private targets are refused by default) |
 | `FETCH_ALLOW_PORTS` | empty | Target ports allowed in addition to 80/443 |
 | `LOG` / `LOG_FORMAT` | `info` / `text` | Log filter and format (`text` / `json`) |
 

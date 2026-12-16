@@ -1,30 +1,27 @@
-//! Hardened outbound HTTP for feed fetching (docs/design.md §5.4).
+//! Outbound HTTP for feed fetching (docs/design.md §5.4).
 //!
 //! * Every URL — the initial one and each redirect hop — passes
 //!   [`Policy::check_url`].
-//! * Host names are resolved by [`resolver::GuardedResolver`]: every address
-//!   is checked before it is dialled (direct route) or handed to a `socks5`
-//!   proxy, so the checked address is the used address.
-//! * `http`, `https` and `socks5h` proxies resolve target names themselves;
-//!   for those routes only URL-level checks apply and the proxy is the
-//!   private-network boundary (the UI says so).
+//! * Host names are resolved by [`resolver::Resolver`] and the resolved
+//!   addresses are dialled (direct route) or handed to a `socks5` proxy.
+//! * `http`, `https` and `socks5h` proxies resolve target names themselves.
 //! * A failing proxy is an error. There is never a silent direct fallback.
 //! * Redirects are followed manually (at most [`MAX_REDIRECTS`]), within one
 //!   deadline for the whole chain; request headers but `Accept` and
 //!   `User-Agent` are dropped once a hop leaves the original origin. The
 //!   decompressed body is capped while streaming.
 
-mod addr;
+mod policy;
 mod resolver;
 #[cfg(test)]
 mod tests;
 pub mod ua;
 
-pub use addr::{Cidr, DEFAULT_PORTS, Denied, MAX_URL_LEN, Policy};
+pub use policy::{Cidr, DEFAULT_PORTS, Denied, MAX_URL_LEN, Policy};
 
 use reqwest::header::{self, HeaderMap, HeaderValue};
 use reqwest::{Client, StatusCode};
-use resolver::{GuardedResolver, Lookup};
+use resolver::{Lookup, Resolver};
 use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
@@ -234,9 +231,8 @@ impl SafeHttp {
         // (docs/design.md §13). The provider itself is unchanged.
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let policy = Arc::new(policy);
-        let direct = build_client(&policy, &opts, &lookup, None)?;
-        Ok(Self { policy, opts, lookup, direct, proxied: Mutex::default() })
+        let direct = build_client(&opts, &lookup, None)?;
+        Ok(Self { policy: Arc::new(policy), opts, lookup, direct, proxied: Mutex::default() })
     }
 
     /// Client with static DNS (`("host", "ip[,ip...]")`) for tests.
@@ -245,8 +241,7 @@ impl SafeHttp {
         Self::with_lookup(policy, opts, Lookup::from_pairs(hosts)).unwrap()
     }
 
-    /// Static policy check (scheme, port, literal addresses); hostnames are
-    /// checked again after DNS resolution on every request.
+    /// Static URL check (scheme, length, userinfo, port).
     pub fn check_url(&self, url: &Url) -> Result<(), Denied> {
         self.policy.check_url(url)
     }
@@ -264,7 +259,7 @@ impl SafeHttp {
         {
             return Ok(client.clone());
         }
-        let client = build_client(&self.policy, &self.opts, &self.lookup, Some(spec))?;
+        let client = build_client(&self.opts, &self.lookup, Some(spec))?;
         cache.insert(spec.id, (spec.updated_at, client.clone()));
         Ok(client)
     }
@@ -290,14 +285,6 @@ impl SafeHttp {
         let mut permanent = true;
         loop {
             self.policy.check_url(&url).map_err(Error::Denied)?;
-            // The proxy's own name skips the address policy (it may live on a
-            // private network), so it must never be a target, not even after
-            // a redirect.
-            if let Route::Proxy(spec) = route
-                && url.host_str().is_some_and(|h| resolver::normalize(h) == resolver::normalize(&spec.host))
-            {
-                return Err(Error::Denied(Denied::ProxyHost));
-            }
             let resp = client.get(url.clone()).headers(extra.clone()).send().await.map_err(classify)?;
             let status = resp.status();
             if matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
@@ -341,13 +328,8 @@ impl SafeHttp {
     }
 }
 
-fn build_client(
-    policy: &Arc<Policy>,
-    opts: &Options,
-    lookup: &Lookup,
-    proxy: Option<&ProxySpec>,
-) -> Result<Client, Error> {
-    let resolver = GuardedResolver::new(policy.clone(), lookup.clone(), proxy.map(|p| p.host.as_str()));
+fn build_client(opts: &Options, lookup: &Lookup, proxy: Option<&ProxySpec>) -> Result<Client, Error> {
+    let resolver = Resolver::new(lookup.clone());
     // `no_proxy` first: it clears system/env proxies; `proxy` below re-adds ours.
     let mut builder = Client::builder()
         .no_proxy()
@@ -395,15 +377,7 @@ async fn read_capped(mut resp: reqwest::Response, limit: usize, truncate: bool) 
     Ok(body)
 }
 
-/// Map a reqwest error, surfacing a policy refusal from the resolver.
 fn classify(err: reqwest::Error) -> Error {
-    let mut cur: Option<&(dyn std::error::Error + 'static)> = Some(&err);
-    while let Some(e) = cur {
-        if let Some(denied) = e.downcast_ref::<Denied>() {
-            return Error::Denied(denied.clone());
-        }
-        cur = e.source();
-    }
     if err.is_timeout() {
         return Error::Timeout;
     }

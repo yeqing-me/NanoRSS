@@ -7,7 +7,7 @@
 
 | 层 | 位置 | 运行 | 作用 |
 |---|---|---|---|
-| 单元测试 | 各模块 `#[cfg(test)]`、`src/**/tests.rs` | `cargo test` | 纯函数：调度、解析、清洗、地址策略 |
+| 单元测试 | 各模块 `#[cfg(test)]`、`src/**/tests.rs` | `cargo test` | 纯函数：调度、解析、清洗、URL 策略 |
 | 集成测试 | `src/fetch/tests.rs`、`src/safehttp/tests.rs`、`src/web/api_tests.rs` | `cargo test` | 进程内 HTTP / SOCKS5 假服务器 + 真 SQLite，覆盖抓取管线、代理、API |
 | 性质测试 | 各测试模块中的 `proptest!` | `cargo test` | 对任意输入成立的不变量，见下文 |
 | 规模测试 | `src/store/scale_tests.rs`（`#[ignore]`） | CI `scale` 作业：`cargo test --profile ci -- --ignored scale_`（release 优化、thin LTO） | 500 订阅 / 50 万条目下时间线 p95 < 50 ms |
@@ -25,7 +25,7 @@
 依赖 `proptest`（仅 dev-dependency，不进入二进制）。约定：
 
 - 每条性质写成“对任意 X，Y 成立”的一句话注释；来源是某个已修复 bug 时，注释里写提交号。
-- 输入生成器尽量贴近真实形态（合法 Atom、HTML 片段、地址空间），再加一条“任意符号串”性质兜底防 panic。
+- 输入生成器尽量贴近真实形态（合法 Atom、HTML 片段），再加一条“任意符号串”性质兜底防 panic。
 - 失败时 proptest 会把最小反例写入 `proptest-regressions/`。**这些文件要提交**，它们会在每次运行时先被重放。
 - 默认每条性质 256 个用例；耗时明显的性质用 `ProptestConfig::with_cases` 调低，CI 总时长优先。
 
@@ -38,14 +38,12 @@
 | 任意符号串输入下清理不 panic、不变长（线性时间另有用例） | `src/feed/tests.rs` | `da440d0` 二次方扫描 |
 | 序言中任意位置、任意长度填充、任意大小写的内部 DTD 子集都被拒绝 | `src/feed/tests.rs` | 仅扫描前 64 KiB 的绕过 |
 | 成功后的下次抓取在 [60 s, 24 h 或覆盖值] 内，自适应时不低于 5 分钟；失败退避在 [60 s, 24 h] 内 | `src/fetch/schedule.rs` | `da440d0` 抖动低于下限 |
-| `std` 判定为非公网的 IPv4 / IPv6 地址一律拒绝；IPv4 与其 IPv4-mapped 形式判定一致 | `src/safehttp/addr.rs` | SSRF 不变量 |
 | `redact` 输出不含 userinfo 密码与敏感查询值 | `src/safehttp/tests.rs` | 密钥不进日志 |
 | 清洗后不残留 script、事件属性、`javascript:`、iframe / style / svg / form 等 | `src/feed/sanitize.rs` | 只渲染清洗后的 HTML |
 | 任意文本去掉注释、script、style、内联 SVG 后不变长，不含 `<` 的文本原样保留 | `src/fetch/fulltext.rs` | 全文抽取的峰值内存 |
 | 任意一个包含全部文件夹的顺序提交后，读回的顺序与提交的一致、位置为 0..n-1；缺少、未知或重复的 id 不改变任何位置 | `src/store/folders.rs` | 文件夹排序原为两次请求，中途失败会停在换了一半的状态 |
 
-其他已修复问题用示例测试覆盖：代理主机名不能作为抓取目标（`proxy_host_exemption_never_covers_targets`）、
-同主机排队不占全局名额（`a_busy_host_never_holds_global_permits`）。
+其他已修复问题用示例测试覆盖：同主机排队不占全局名额（`a_busy_host_never_holds_global_permits`）。
 
 ## 前端状态模型测试
 

@@ -19,8 +19,8 @@ you prefer otherwise.
 
 ## Scope
 
-In scope: the `nanorss` binary and container image, including SSRF through feed fetching or redirects, proxy
-bypass, HTML sanitising, authentication, CSRF, session handling, secret storage and the public page.
+In scope: the `nanorss` binary and container image, including proxy bypass, HTML sanitising, authentication,
+CSRF, session handling, secret storage and the public page.
 
 Out of scope: findings that need a compromised host or an administrator account, denial of service by the
 authenticated owner, and issues in a reverse proxy or `warpsocks` you run in front of or beside NanoRSS.

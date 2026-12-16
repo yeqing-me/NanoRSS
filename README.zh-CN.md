@@ -25,7 +25,7 @@
   - 抓取 120 个订阅、抽取全文和登录时峰值内存 ≤ 30 MiB；
   - 冷启动 ≤ 300 ms。
 - **安全抓取**：所有出站请求都经过同一个 `safehttp`：
-  - 连接时校验 IP，防 SSRF 和 DNS rebinding；
+  - 只允许 `http`/`https` 与配置的端口；
   - 重定向逐跳复检；
   - 有体积和超时上限。
 
@@ -221,12 +221,12 @@ flowchart TD
 flowchart LR
   feed["订阅"] --> mode{"网络设置"}
   mode -- "跟随默认设置" --> def{"设置了默认代理？"}
-  def -- 否 --> direct["直连：解析并校验全部 IP，连接已校验的 IP"]
+  def -- 否 --> direct["直连：解析并连接"]
   def -- 是 --> proxy
   mode -- "直连" --> direct
   mode -- "指定代理" --> proxy{"代理类型"}
-  proxy -- "socks5" --> local["本地解析并校验，把 IP 交给代理"]
-  proxy -- "socks5h / http(s)" --> remote["由代理解析域名，本地只做主机名级校验"]
+  proxy -- "socks5" --> local["本地解析，把 IP 交给代理"]
+  proxy -- "socks5h / http(s)" --> remote["由代理解析域名"]
   local & remote --> failclosed["代理不可用 → 抓取失败（绝不直连）"]
 ```
 
@@ -245,7 +245,6 @@ flowchart LR
 | `FETCH_CONCURRENCY` / `FETCH_PER_HOST` | `4` / `2` | 全局 / 单主机抓取并发 |
 | `FETCH_TIMEOUT` | `20s` | 单次请求超时 |
 | `FETCH_MAX_BODY` | `15MiB` | 解压后响应体上限 |
-| `FETCH_ALLOW_CIDRS` | 空 | 允许抓取的私网网段（默认拒绝所有私网目标） |
 | `FETCH_ALLOW_PORTS` | 空 | 80/443 之外允许的目标端口 |
 | `LOG` / `LOG_FORMAT` | `info` / `text` | 日志过滤与格式（`text` / `json`） |
 

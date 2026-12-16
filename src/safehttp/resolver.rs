@@ -1,16 +1,13 @@
-//! DNS resolution with the address policy applied at connection time.
+//! DNS resolution for the outbound client.
 //!
-//! reqwest dials exactly the addresses returned here (direct route) or
-//! hands the first one to the proxy (`socks5` route), so the checked
-//! address is the used address and DNS rebinding cannot slip between
-//! check and connect. If *any* returned address is refused, the whole
-//! answer is refused: we never fall back to "the good ones", and never
-//! return an empty list (reqwest's socks5 path would then send the bare
-//! host name to the proxy).
+//! The client dials the addresses returned here, or hands the first one to a
+//! `socks5` proxy, so the resolved address is the used address. An empty
+//! answer is an error: reqwest's socks5 path would otherwise send the bare
+//! host name to the proxy.
 
-use super::addr::{Denied, Policy};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use std::net::{IpAddr, SocketAddr};
+#[cfg(test)]
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -44,51 +41,36 @@ impl Lookup {
 }
 
 #[derive(Clone)]
-pub(super) struct GuardedResolver {
-    policy: Arc<Policy>,
+pub(super) struct Resolver {
     lookup: Lookup,
-    /// The configured proxy's own host name. reqwest resolves it through
-    /// this same resolver; it is exempt so a proxy on localhost or a private
-    /// sidecar keeps working. `SafeHttp::get` refuses target URLs on this
-    /// host, so the exemption only ever covers the connection to the proxy.
-    exempt_host: Option<Arc<str>>,
 }
 
-impl GuardedResolver {
-    pub(super) fn new(policy: Arc<Policy>, lookup: Lookup, exempt_host: Option<&str>) -> Self {
-        Self { policy, lookup, exempt_host: exempt_host.map(|h| normalize(h).into()) }
+impl Resolver {
+    pub(super) fn new(lookup: Lookup) -> Self {
+        Self { lookup }
     }
 
-    async fn resolve_checked(&self, host: String) -> Result<Vec<IpAddr>, Box<dyn std::error::Error + Send + Sync>> {
+    async fn resolve_ips(&self, host: String) -> Result<Vec<IpAddr>, Box<dyn std::error::Error + Send + Sync>> {
         let ips = match host.parse::<IpAddr>() {
             Ok(ip) => vec![ip],
             Err(_) => self.lookup.ips(&host).await?,
         };
-        if self.exempt_host.as_deref() == Some(host.as_str()) {
-            return Ok(ips);
-        }
         if ips.is_empty() {
-            return Err(Denied::NoAddress.into());
-        }
-        for ip in &ips {
-            self.policy.check_ip(*ip)?;
+            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no addresses for {host}")).into());
         }
         Ok(ips)
     }
 }
 
-impl Resolve for GuardedResolver {
+impl Resolve for Resolver {
     fn resolve(&self, name: Name) -> Resolving {
         let this = self.clone();
-        let host = normalize(name.as_str());
+        let host =
+            name.as_str().trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_ascii_lowercase();
         Box::pin(async move {
-            let ips = this.resolve_checked(host).await?;
+            let ips = this.resolve_ips(host).await?;
             let addrs: Addrs = Box::new(ips.into_iter().map(|ip| SocketAddr::new(ip, 0)));
             Ok(addrs)
         })
     }
-}
-
-pub(super) fn normalize(host: &str) -> String {
-    host.trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_ascii_lowercase()
 }

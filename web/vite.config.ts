@@ -5,6 +5,10 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { projectClasses, renameClasses } from './scripts/compact-classes.ts';
 
 const backend = 'http://127.0.0.1:8080';
+// The backend's origin guard compares Origin with NANORSS_BASE_URL, which mise sets to this origin in development.
+// Requests proxied from Vite's own origin are presented as the backend's.
+const backendOrigin = 'http://localhost:8080';
+const proxy = () => ({ target: backend, headers: { origin: backendOrigin } });
 
 // Design tokens are private to these two stylesheets. Keep source names readable and ship shorter names.
 function compactTokens(): Plugin {
@@ -55,9 +59,9 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      '/api': backend,
-      '/p/': backend,
-      '/healthz': backend,
+      '/api': proxy(),
+      '/p/': proxy(),
+      '/healthz': proxy(),
     },
   },
 });

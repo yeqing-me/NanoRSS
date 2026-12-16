@@ -93,7 +93,7 @@ impl Api {
             }
         })
         .await;
-        let policy = Policy { allow_cidrs: vec!["127.0.0.0/8".parse().unwrap()], allow_ports: vec![addr.port()] };
+        let policy = Policy { allow_ports: vec![addr.port()] };
         let opts = Options {
             connect_timeout: Duration::from_secs(2),
             timeout: Duration::from_secs(3),

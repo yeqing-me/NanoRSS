@@ -194,7 +194,7 @@ async fn backfill_into_a_replaced_feed_is_dropped() {
     .await;
     swap_store.set(store.clone()).ok().unwrap();
 
-    let policy = Policy { allow_cidrs: vec!["127.0.0.0/8".parse().unwrap()], allow_ports: vec![addr.port()] };
+    let policy = Policy { allow_ports: vec![addr.port()] };
     let opts = Options { timeout: std::time::Duration::from_secs(3), ..Default::default() };
     let http = SafeHttp::for_tests(policy, opts, &[("api.github.test", "127.0.0.1")]);
     let kek = crate::secret::Kek::from_bytes(&[7u8; 32]).unwrap();
