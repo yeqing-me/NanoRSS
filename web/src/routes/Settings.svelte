@@ -125,7 +125,7 @@
     </header>
   {/if}
   <main class="settings__main" id="main" hidden={!section}>
-    <div class="settings__inner" class:settings__inner--fill={section?.[0] === 'privacy'}>
+    <div class="settings__inner">
       {#if section}
         {@const Page = section[3]}
         {@const failed = data.failure(section[4])}

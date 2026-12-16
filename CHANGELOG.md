@@ -15,6 +15,7 @@ All notable changes are recorded here, in English and Chinese. Versions follow [
 - Fetching no longer filters destination addresses: loopback, private, link-local and cloud metadata addresses are allowed, and the `FETCH_ALLOW_CIDRS` setting is removed. URL scheme and port checks and redirect re-validation remain.
 
 **Fixed**
+- Save bars no longer paint a white strip under the bar, and the Privacy page's save bar sits directly under its last input row.
 - Feeds settings: the 「All」 and 「Problems」 tabs have the same width with centred labels, and a small dot in the corner of 「Problems」 marks feeds with problems.
 
 **Performance**
@@ -33,6 +34,7 @@ All notable changes are recorded here, in English and Chinese. Versions follow [
 - 抓取不再过滤目标地址: 回环、私网、链路本地与云元数据地址均可访问, `FETCH_ALLOW_CIDRS` 配置项移除; URL 协议/端口校验与重定向复检保留。
 
 **修复**
+- 保存栏不再在下方绘制一段白色遮挡区域；隐私页的保存栏紧跟在最后一个输入框下方。
 - 订阅设置页: 「全部」和「异常」标签等宽且文字居中，有异常时在「异常」右上角显示一个小红点。
 
 **性能**
