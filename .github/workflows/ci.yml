@@ -400,7 +400,8 @@ jobs:
 
   # Depends on the checks directly rather than on ci-ok, saving a job hop.
   publish:
-    if: github.event_name == 'push'
+    # Forks have no write access to the upstream ghcr.io package.
+    if: github.event_name == 'push' && github.event.repository.fork == false
     needs: [web, clippy, test, scale, image, load, e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
