@@ -14,6 +14,23 @@ test('a feed is added by its address and its articles are listed', async ({ page
   await expect(page.locator('.entry')).toHaveCount(12);
 });
 
+test('the add dialog picks a driver first and validates a GitHub repository below it', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.empty .btn--primary').click();
+  const kind = page.getByRole('combobox', { name: '类型' });
+  await expect(kind).toContainText('RSS/Atom');
+  await expect(page.getByLabel('网址')).toBeVisible();
+  await kind.click();
+  await page.getByRole('option', { name: 'GitHub' }).click();
+  const url = page.getByLabel('GitHub 仓库');
+  await url.fill('octo/demo');
+  await expect(page.locator('dialog[open]')).toContainText('octo/demo');
+  await url.fill('not a repo');
+  await expect(page.locator('dialog[open]')).not.toContainText('octo/demo');
+  await page.locator('dialog[open] .dialog__foot .btn--primary').click();
+  await expect(page.getByText('请输入 owner/repo 或 GitHub 仓库地址', { exact: true })).toBeVisible();
+});
+
 test('an article opens with its text; the bars stay outside what scrolls', async ({ page, app }) => {
   await app.subscribe('a');
   await page.goto('/all');

@@ -1,12 +1,14 @@
 <script lang="ts">
-  // Add a subscription: a feed URL or site (discovery, then pick a candidate), or a GitHub repository
-  // (detected as you type, with its sub-feeds). One <form> per step; Enter submits.
+  // Add a subscription: pick a driver type first, then enter its address below. A feed address is discovered
+  // (then a candidate is picked); a GitHub repository is parsed as you type, with its sub-feeds. One <form>
+  // per step; Enter submits.
   import { api, sessionEpoch } from '../lib/api/client';
   import { latest } from '../lib/model/async.ts';
+  import { DRIVERS, githubRepo, type Driver } from '../lib/model/drivers.ts';
   import type { Candidate, Feed } from '../lib/api/types';
   import { errorText } from '../lib/errors';
   import { tr, trc } from '../lib/i18n.svelte';
-  import { folderId, folderOptions, network, networkOptions } from '../lib/options';
+  import { folderId, folderOptions, network, networkOptions, type Opt } from '../lib/options';
   import { router } from '../lib/router.svelte';
   import { data } from '../lib/stores/data.svelte';
   import { shell } from '../lib/stores/shell.svelte';
@@ -19,7 +21,6 @@
   import Modal from '../ui/Modal.svelte';
   import Rich from '../ui/Rich.svelte';
 
-  const GITHUB_RE = /^(?:https?:\/\/github\.com\/)?([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/;
   const KINDS = [
     ['releases', 'Releases'],
     ['commits', 'Commits'],
@@ -39,6 +40,8 @@
   const screen = $derived<Screen>(stage.is === 'subscribing' ? stage.from : stage.is === 'discovering' ? { is: 'input' } : stage);
   const busy = $derived(stage.is === 'discovering' || stage.is === 'subscribing');
   let value = $state('');
+  let driver = $state<Driver>('feed');
+  const driverOptions = (): Opt[] => DRIVERS.map(([id, label]): Opt => [id, label]);
   let netOpen = $state(false);
   let kinds = $state<string[]>(['releases']);
   let kindsMissing = $state(false);
@@ -53,6 +56,7 @@
     discovering.cancel();
     stage = { is: 'input' };
     value = '';
+    driver = 'feed';
     netOpen = false;
     kinds = ['releases'];
     kindsMissing = false;
@@ -61,7 +65,7 @@
     v.reset();
   });
 
-  const gh = $derived(screen.is === 'input' ? GITHUB_RE.exec(value.trim()) : null);
+  const gh = $derived(driver === 'github' && screen.is === 'input' ? githubRepo(value.trim()) : null);
   const open = $derived(shell.dialog === 'add');
 
   /** The address changed: what was found for the old one, or is still being looked for, is about another address. */
@@ -70,6 +74,15 @@
       discovering.cancel();
       stage = { is: 'input' };
     }
+  }
+
+  /** The driver changed: an answer for the old driver is about another kind of form. */
+  function driverChanged(next: string): void {
+    driver = next as Driver;
+    discovering.cancel();
+    stage = { is: 'input' };
+    kindsMissing = false;
+    v.reset();
   }
 
   function done(feeds: Feed[], name: string, mine: boolean): void {
@@ -85,7 +98,11 @@
     ev.preventDefault();
     if (busy || !v.check(form)) return;
     // what is asked for, as it is now: the form may change while the answer is on its way
-    const repo = gh ? `${gh[1]}/${gh[2]}` : null;
+    if (driver === 'github' && !gh) {
+      v.fail('add-url', tr('请输入 owner/repo 或 GitHub 仓库地址'));
+      return;
+    }
+    const repo = gh;
     const picked = [...kinds];
     if (repo && !picked.length) {
       kindsMissing = true;
@@ -102,9 +119,9 @@
     const epoch = sessionEpoch;
     const opened = shell.addSeq;
     const mine = (): boolean => epoch === sessionEpoch && opened === shell.addSeq && shell.dialog === 'add';
-    // A discovery answers for the address and route it was asked with: when either was edited meanwhile it is dropped.
-    const sent = { url: value.trim(), net };
-    const same = (): boolean => value.trim() === sent.url && net === sent.net;
+    // A discovery answers for the address, route and driver it was asked with: when any was edited it is dropped.
+    const sent = { url: value.trim(), net, driver };
+    const same = (): boolean => value.trim() === sent.url && net === sent.net && driver === sent.driver;
     try {
       if (repo) {
         stage = { is: 'subscribing', from };
@@ -160,8 +177,13 @@
       <IconButton icon="x" label={tr('关闭')} key="Esc" onclick={() => shell.close()} />
     </div>
     <div class="dialog__body">
-      <Field id="add-url" label={tr('网址或 GitHub 仓库')} error={v.errors['add-url']}>
-        {#snippet hint()}<Rich text={tr('订阅地址、网站首页或 GitHub 仓库（{example}）')}><code>owner/repo</code></Rich>{/snippet}
+      <Field id="add-kind" label={tr('类型')}>
+        <Dropdown id="add-kind" options={driverOptions()} value={driver} onchange={driverChanged} />
+      </Field>
+      <Field id="add-url" label={driver === 'github' ? tr('GitHub 仓库') : tr('网址')} error={v.errors['add-url']}>
+        {#snippet hint()}
+          {driver === 'github' ? tr('owner/repo 或 GitHub 仓库地址') : tr('订阅地址或网站首页')}
+        {/snippet}
         <input
           class="input"
           id="add-url"
@@ -178,9 +200,9 @@
           oninput={typed}
         />
       </Field>
-      {#if gh}
+      {#if driver === 'github' && gh}
         <p class="detected">
-          <Icon id="branch" /><span><Rich text={tr('GitHub 仓库 {repo}')}><strong>{gh[1]}/{gh[2]}</strong></Rich></span>
+          <Icon id="branch" /><span><Rich text={tr('GitHub 仓库 {repo}')}><strong>{gh}</strong></Rich></span>
         </p>
         <fieldset aria-describedby={kindsMissing ? 'add-kinds-error' : undefined}>
           <legend class="legend">{tr('子源')}</legend>
@@ -250,7 +272,7 @@
         <button type="button" class="btn" onclick={() => (stage = { is: 'input' })}>{tr('返回')}</button>{@render primary(trc('verb', '订阅'))}
       {:else}
         <button type="button" class="btn" onclick={() => shell.close()}>{tr('取消')}</button>{@render primary(
-          gh ? trc('verb', '订阅') : tr('查找订阅'),
+          driver === 'github' ? trc('verb', '订阅') : tr('查找订阅'),
         )}
       {/if}
     </div>
