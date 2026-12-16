@@ -55,6 +55,9 @@ test('an article opens with its text; the bars stay outside what scrolls', async
   await page.locator('.entry__link').first().click();
   await expect(page.locator('.article__title')).toHaveText('Local First Weekly 1');
   await expect(page.locator('.pane--article .prose')).toContainText('first paragraph');
+  const source = page.locator('.article__meta a');
+  await expect(source).toHaveText(/^http:\/\/127\.0\.0\.1:\d+\/fixed\/a\/\d+$/);
+  await expect(source).toHaveAttribute('href', /\/fixed\/a\/\d+$/);
   const where = await page.evaluate(() => {
     const list = document.querySelector('.pane--list .pane__scroll')!;
     const article = document.querySelector('.pane--article .pane__scroll')!;

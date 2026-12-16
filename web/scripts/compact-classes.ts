@@ -14,6 +14,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 export const KEEP: readonly string[] = [
   'artbar',
   'artbar__acts',
+  'article__meta',
   'article__title',
   'btn--primary',
   'choice--only',

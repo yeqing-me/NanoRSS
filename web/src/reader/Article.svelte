@@ -208,7 +208,7 @@
         <p class="article__meta">
           {#if author}<span dir="auto">{author}</span>{/if}
           <time datetime={iso(entry.published_at ?? entry.sort_at)}>{dateTime(entry.published_at ?? entry.sort_at)}</time>
-          {#if url && hostname(url)}<span>{tr('来自 {host}', { host: hostname(url) })}</span>{/if}
+          {#if url}<span>{tr('来自')} <a href={url} target="_blank" rel="noopener noreferrer" dir="auto">{url}</a></span>{/if}
           {#if full}<span>{tr('已抓取全文')}</span>{/if}
         </p>
       </header>

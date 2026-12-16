@@ -720,6 +720,8 @@ input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:foc
 .article__title a:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.18em; text-decoration-color: var(--line-strong); }
 .article__meta { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); margin-top: var(--s3); color: var(--ink-3); font-size: var(--fs-sm); }
 .article__meta > :first-child { color: var(--ink-2); }
+.article__meta a { min-width: 0; overflow-wrap: anywhere; }
+.article__meta a:hover { color: var(--ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.18em; text-decoration-color: var(--line-strong); }
 
 .prose { font-family: var(--read-font); font-size: var(--fs-read); line-height: var(--lh-read); color: var(--read-ink); font-variant-numeric: normal; overflow-wrap: break-word; text-wrap: pretty; }
 .prose > * + * { margin-top: 1.1em; }
