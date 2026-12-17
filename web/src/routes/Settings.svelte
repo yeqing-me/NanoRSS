@@ -18,6 +18,7 @@
   import IconButton from '../ui/IconButton.svelte';
   import Account from './settings/Account.svelte';
   import Feeds from './settings/Feeds.svelte';
+  import Filtered from './settings/Filtered.svelte';
   import Folders from './settings/Folders.svelte';
   import General from './settings/General.svelte';
   import Github from './settings/Github.svelte';
@@ -37,6 +38,7 @@
         ['folders', '文件夹', 'folder', Folders, ['folders', 'feeds']],
         ['github', 'GitHub', 'branch', Github, ['feeds']],
         ['opml', 'OPML', 'file-up', Opml, []],
+        ['filtered', '已过滤', 'eye-off', Filtered, []],
       ],
     ],
     ['分享', [['public', '公开页面', 'share', Public, ['feeds', 'folders']]]],

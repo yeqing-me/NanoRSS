@@ -1392,6 +1392,37 @@ dialog[open]::backdrop { background-color: var(--scrim); }
 .table__receipt-icon { width: var(--icon); height: var(--icon); flex: none; color: var(--ok); }
 .table__receipt-text { flex: 1; min-width: 10rem; overflow-wrap: anywhere; }
 .formgrid__wide { grid-column: 1 / -1; }
+.kfilter { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); overflow: clip; }
+.kfilter__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s3); padding: var(--s2) var(--s3); }
+.kfilter__title { font-weight: var(--fw-medium); color: var(--ink); }
+.kfilter__headacts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); margin-left: auto; }
+.kfilter__toggle { min-height: 0; }
+.kfilter__body { display: grid; gap: var(--s2); padding: var(--s3); border-top: 1px solid var(--line); }
+.kfilter__row {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-areas: "target match remove" "expr expr expr"; gap: var(--s2); align-items: start;
+}
+.kfilter__row > :is(.dd, .input, .textarea) { min-width: 0; width: 100%; }
+.kfilter__row > .dd:nth-child(1) { grid-area: target; }
+.kfilter__row > .dd:nth-child(2) { grid-area: match; }
+.kfilter__row > .iconbtn { grid-area: remove; }
+.kfilter__exprwrap { grid-area: expr; display: grid; gap: var(--s15); min-width: 0; }
+.kfilter__expr {
+  min-height: var(--control-h); max-block-size: 10lh;
+  padding-block: calc((var(--control-h) - var(--s05) - 1lh) / 2);
+  line-height: var(--lh-ui); resize: none; field-sizing: content; overflow-y: auto;
+}
+@supports not (field-sizing: content) { .kfilter__expr { resize: vertical; } }
+.filtered { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); overflow: clip; }
+.filtered__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); padding: var(--s3) var(--s4); }
+.filtered__row + .filtered__row { border-top: 1px solid var(--line); }
+.filtered__main { display: grid; gap: var(--s05); flex: 1 1 18rem; min-width: 0; }
+.filtered__title { color: var(--ink); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+.filtered__title:hover { text-decoration: underline; text-underline-offset: 0.18em; }
+.filtered__url { color: var(--ink-3); font-family: var(--mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.filtered__url:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 0.18em; }
+.filtered__feed { flex: none; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); font-size: var(--fs-sm); text-decoration: underline; text-underline-offset: 0.18em; text-decoration-color: var(--line-strong); }
+.filtered__feed:hover { color: var(--ink); text-decoration-color: currentColor; }
 /* try the form once before saving: the button, then what came back. The result has room for two lines from the
    start, so the buttons below never move when the answer arrives */
 .formtest { display: flex; align-items: center; gap: var(--s3); }

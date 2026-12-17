@@ -132,6 +132,7 @@ const stored = (over: Partial<Feed> = {}): Feed => ({
   icon: null,
   fulltext: false,
   user_agent: null,
+  filter: { enabled: false, rules: [] },
   ...over,
 });
 const repo = { owner: 'example-org', name: 'fastq', kind: 'releases' as const, branch: null, private: false };
@@ -147,9 +148,29 @@ test('a network choice converts both ways', () => {
 });
 
 test('the editor shows what the feed has: its own title or none, minutes, the route as a choice', () => {
-  assert.deepEqual(feedForm(stored()), { url: 'https://example.test/feed.xml', title: '', folder: '', net: 'inherit', interval: null, enabled: true, fulltext: false, ua: '' });
+  assert.deepEqual(feedForm(stored()), {
+    url: 'https://example.test/feed.xml',
+    title: '',
+    folder: '',
+    net: 'inherit',
+    interval: null,
+    enabled: true,
+    fulltext: false,
+    ua: '',
+    filter: { enabled: false, rules: [] },
+  });
   const f = stored({ user_title: 'Mine', folder_id: 7, proxy_mode: 'proxy', proxy_id: 4, interval_override: 5400, enabled: false, fulltext: true, user_agent: 'Reader/1.0' });
-  assert.deepEqual(feedForm(f), { url: f.url, title: 'Mine', folder: '7', net: 'p4', interval: 90, enabled: false, fulltext: true, ua: 'Reader/1.0' });
+  assert.deepEqual(feedForm(f), {
+    url: f.url,
+    title: 'Mine',
+    folder: '7',
+    net: 'p4',
+    interval: 90,
+    enabled: false,
+    fulltext: true,
+    ua: 'Reader/1.0',
+    filter: { enabled: false, rules: [] },
+  });
 });
 
 test('saving sends seconds and null for what is empty, names the address only when it changed, and nothing the user left alone', () => {
@@ -239,6 +260,7 @@ test('subscribe again: one request with the address, folder, route, title and ev
     fulltext: true,
     interval: 5400,
     enabled: false,
+    filter: { enabled: false, rules: [] },
   });
   // the folder was deleted meanwhile: the feed comes back without one
   assert.equal(resubscription(f, false).folder_id, null);
@@ -253,7 +275,19 @@ test('subscribe again: one request with the address, folder, route, title and ev
     fulltext: false,
     interval: null,
     enabled: true,
+    filter: { enabled: false, rules: [] },
   });
+});
+
+test('keyword filter rules are sent only when changed and blank rows are dropped while disabled', () => {
+  const was = stored();
+  const rule = { target: 'title', match: 'contains' as const, value: '广告' };
+  const blank = { target: 'content', match: 'not_contains' as const, value: '  ' };
+  const sent = trimmed({ ...feedForm(was), filter: { enabled: true, rules: [rule, blank] } });
+  assert.deepEqual(feedPatch(sent, was), { filter: { enabled: true, rules: [rule, { ...blank, value: '' }] } });
+  assert.equal(refetches(sent, was), true);
+  const off = trimmed({ ...feedForm(was), filter: { enabled: false, rules: [{ ...rule, value: '' }] } });
+  assert.deepEqual(feedPatch(off, was), {});
 });
 
 test('interval: adaptive is an empty box, never "every 0 minutes"; a fixed one starts from the default', () => {

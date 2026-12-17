@@ -9,8 +9,9 @@
   import { tr, trc } from '../../lib/i18n.svelte';
   import { latest } from '../../lib/model/async.ts';
   import { feedForm, feedPatch, followsSave, hasProblem, intervalFixed, intervalFor, moved, testBody, trimmed } from '../../lib/model/feeds.ts';
+  import { sameFilter, validFilterExpr } from '../../lib/model/filter.ts';
   import { busy, IDLE, type EditorOp } from '../../lib/model/ops.ts';
-  import { folderOptions, networkOptions } from '../../lib/options';
+  import { folderOptions, networkOptions, type Opt } from '../../lib/options';
   import { data } from '../../lib/stores/data.svelte';
   import { announce, arm, armed, flash, toast } from '../../lib/ui.svelte';
   import { Validator } from '../../lib/validate.svelte';
@@ -18,6 +19,7 @@
   import Dropdown from '../../ui/Dropdown.svelte';
   import Field from '../../ui/Field.svelte';
   import Icon from '../../ui/Icon.svelte';
+  import IconButton from '../../ui/IconButton.svelte';
   import Notice from '../../ui/Notice.svelte';
   import NumInput from '../../ui/NumInput.svelte';
   import Rich from '../../ui/Rich.svelte';
@@ -53,6 +55,7 @@
   let unsubFailed = $state(false);
   // the result of trying the form once without saving (see `testFetch`)
   let tested = $state<FeedTest | 'running' | null>(null);
+  let ferrors = $state<Record<number, string>>({});
   /** Only the latest test of the form as it is now may say its result. */
   const tests = latest();
   // The server may answer after this editor was closed, or after another feed's was opened.
@@ -94,9 +97,57 @@
     return errorHint(t.error ?? `HTTP ${t.status}`) ? `${said}。${tr('换一种网络或 User-Agent 再试')}` : said;
   }
 
+  const filterMatches = (): Opt[] => [
+    ['contains', tr('包含')],
+    ['not_contains', tr('不包含')],
+  ];
+
+  function filterTargets(): Opt[] {
+    const targets: Opt[] = [
+      ['title_content', tr('标题/正文')],
+      ['title', tr('标题')],
+      ['content', tr('正文')],
+      ['author', tr('作者')],
+      ['url', tr('链接')],
+    ];
+    if (f.github) targets.push(['github_repo', tr('仓库')], ['github_kind', tr('类型')], ['github_branch', tr('分支')]);
+    return targets;
+  }
+
+  function filterProblems(): Record<number, string> {
+    const out: Record<number, string> = {};
+    if (!ed.filter.enabled) return out;
+    ed.filter.rules.forEach((rule, i) => {
+      const value = rule.value.trim();
+      if (!value) out[i] = tr('请输入关键词表达式');
+      else if (!validFilterExpr(value)) out[i] = tr('表达式无效');
+    });
+    return out;
+  }
+
+  function addFilterRule(): void {
+    ed.filter.rules.push({ target: 'title_content', match: 'contains', value: '' });
+    void tick().then(() => document.getElementById(`ef-filter-value-${ed.filter.rules.length - 1}`)?.focus());
+  }
+
+  function removeFilterRule(index: number): void {
+    ed.filter.rules = ed.filter.rules.filter((_, i) => i !== index);
+    ferrors = {};
+  }
+
+  function clearFilterError(index: number): void {
+    if (ferrors[index]) delete ferrors[index];
+  }
+
   function save(ev: SubmitEvent): void {
     ev.preventDefault();
     if (busy(op) || !v.check(form)) return;
+    ferrors = filterProblems();
+    const bad = Object.keys(ferrors).map(Number);
+    if (bad.length) {
+      void tick().then(() => document.getElementById(`ef-filter-value-${Math.min(...bad)}`)?.focus());
+      return;
+    }
     const sent = trimmed(ed);
     const was = opened;
     const epoch = sessionEpoch;
@@ -109,6 +160,7 @@
         const saved = await api<Feed>('PATCH', `/feeds/${was.id}`, body);
         if (epoch !== sessionEpoch) return;
         data.putFeed(saved);
+        if (!sameFilter(sent.filter, was.filter)) void data.loadCounters();
         if (open) onclose(true);
         // a new address, route or User-Agent, or a resumed feed, is fetched right away: follow it to its result
         if (followsSave(saved, sent, was)) data.watchFetches();
@@ -248,6 +300,52 @@
         </p>
       {/if}
     </div>
+  </div>
+  <div class="kfilter">
+    <div class="kfilter__head">
+      <span class="kfilter__title">{tr('关键词过滤')}</span>
+      <div class="kfilter__headacts">
+        <label class="check kfilter__toggle"
+          ><input type="checkbox" role="switch" class="switch" name="filter_enabled" bind:checked={ed.filter.enabled} onchange={() => (ferrors = {})} /><span
+            class="check__text"><span class="check__label">{tr('启用')}</span></span
+          ></label
+        >
+        {#if ed.filter.enabled}
+          <button type="button" class="btn btn--sm" onclick={addFilterRule}><Icon id="plus" /><span class="btn__label">{tr('添加')}</span></button>
+        {/if}
+      </div>
+    </div>
+    {#if ed.filter.enabled && ed.filter.rules.length}
+      <div class="kfilter__body">
+        {#each ed.filter.rules as rule, i (i)}
+          <div class="kfilter__row">
+            <Dropdown id={`ef-filter-target-${i}`} options={filterTargets()} bind:value={rule.target} />
+            <Dropdown id={`ef-filter-match-${i}`} options={filterMatches()} bind:value={rule.match} />
+            <div class="kfilter__exprwrap">
+              <label class="sr" for={`ef-filter-value-${i}`}>{tr('关键词表达式')}</label>
+              <textarea
+                class="input kfilter__expr"
+                id={`ef-filter-value-${i}`}
+                rows="1"
+                maxlength="1024"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                aria-invalid={ferrors[i] ? 'true' : undefined}
+                aria-describedby={ferrors[i] ? `ef-filter-value-${i}-error` : undefined}
+                bind:value={rule.value}
+                oninput={() => clearFilterError(i)}
+              ></textarea>
+              {#if ferrors[i]}
+                <p class="field__error" id={`ef-filter-value-${i}-error`}><Icon id="alert" /><span>{ferrors[i]}</span></p>
+              {/if}
+            </div>
+            <IconButton icon="minus" label={tr('移除')} onclick={() => removeFilterRule(i)} />
+          </div>
+        {/each}
+      </div>
+    {/if}
   </div>
   <label class="check"
     ><input type="checkbox" role="switch" class="switch" name="enabled" bind:checked={ed.enabled} /><span class="check__text"

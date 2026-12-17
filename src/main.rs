@@ -7,6 +7,7 @@ mod cli;
 mod config;
 mod feed;
 mod fetch;
+mod filter;
 mod github;
 mod nodeseek;
 mod opml;

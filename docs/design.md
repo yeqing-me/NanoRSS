@@ -240,6 +240,8 @@ CREATE TABLE feeds (
   -- nodeseek_mode TEXT（0010 迁移）：NodeSeek 订阅的来源 `rss` / `web`；NULL = 普通订阅，见 §6.4
   -- cookie_enc    BLOB（0010 迁移）：NodeSeek 网页抓取的加密 Cookie（`secret::Sealed`）；NULL = 未设置
   -- nodeseek_cursor INTEGER（0011 迁移）：NodeSeek 网页抓取的最小可抓取帖子 ID；更小的首页旧帖不回填，见 §6.4
+  -- filter_enabled  INTEGER NOT NULL DEFAULT 0（0012 迁移）：是否启用订阅关键词黑名单，见 §4.4
+  -- filter_rules    TEXT NOT NULL DEFAULT '[]'（0012 迁移）：过滤规则 JSON，见 §4.4
   created_at       INTEGER NOT NULL,
   updated_at       INTEGER NOT NULL,
   CHECK ((proxy_mode = 'proxy') = (proxy_id IS NOT NULL))
@@ -354,6 +356,12 @@ CREATE TABLE collection_folders (
 - **私有仓库**：`github_repos.is_private = 1` 的子源在公开查询中强制排除，且 UI 禁止加入集合。
 - **恢复订阅**（`enabled` 0→1，含解除自动暂停）清除 `last_error`，避免旧错误在恢复后继续显示。
 - **公开集合成员** = `collection_feeds` ∪ （`collection_folders` 下的全部 feeds），排除 `enabled=0` 的 feed 与私有仓库子源。
+
+### 4.4 关键词过滤
+- 每个订阅可配置黑名单（默认关闭），不写在任何驱动里：`entries::upsert` 在写入前统一求值，RSS/Atom、GitHub、NodeSeek 等所有来源走同一路径；过滤规则变化时 `store::feeds::update` 清空 `filtered_entries` 与 HTTP 缓存、对已存条目立即重算并安排重新抓取。
+- 规则字段：`target`（`title_content`、`title`、`content`、`author`、`url`；GitHub 订阅另有 `github_repo`、`github_kind`、`github_branch`）、`match`（`contains` / `not_contains`）、`value`（逗号分隔的或列表，每段可为布尔表达式或字面关键词）。`title_content` 把标题与正文文本用换行合并后对整条表达式求值，可匹配标题或正文中的关键词以及跨两处的 `and` 组合。任意一条规则命中即隐藏（黑名单）。
+- 值语法：按引号外的逗号 `,` 分段，段间为 OR，任一段命中即命中；每段去掉首尾空白后，含圆括号、引号或独立的 `and` / `or`（不区分大小写）时按布尔表达式解析（支持括号、单/双引号，引号内的 `and` / `or` 按普通关键词处理），否则整段作为字面关键词并保留内部空格。匹配为目标文本与小写关键词的子串包含；`not_contains` 对整条值的匹配结果取反。保存时去掉各段首尾空白并按段（忽略大小写）去重，保留首次出现的顺序与写法；整条值不超过 1024 字符；空分段或非法表达式保存时返回 422 `invalid_filter`。
+- 命中条目从 `entries` 移入 `filtered_entries`（标题、URL、订阅、过滤时间；随订阅删除级联），从阅读器、计数与公开页消失，并在「设置 → 已过滤」列出；`seen_keys` 包含该表，NodeSeek 网页抓取不会反复抓取已过滤帖子。关闭或修改规则时清空 `filtered_entries` 并重新抓取，使不再匹配的条目恢复。
 
 ---
 
@@ -577,11 +585,11 @@ Cache-Control: no-store                        (/api/v1/*)
 | PATCH | `/folders/{id}` | `{ name? }`（排序统一走 `PUT /folders/order`） |
 | PUT | `/folders/order` | `{ ids }`：全部文件夹的完整顺序，单事务写成位置 0..n-1，返回新列表；缺少、未知或重复的 id 返回 422 `invalid_order`，不改任何位置 |
 | DELETE | `/folders/{id}` | 其下 feed 变为未分类 |
-| GET | `/feeds` | 列表（含 `status: {is, ...}` 结构化健康状态、错误、下次抓取时间；GitHub 子源附 `github: {owner,name,kind,branch,private}`；NodeSeek 订阅附 `nodeseek: {mode, has_cookie}`） |
+| GET | `/feeds` | 列表（含 `status: {is, ...}` 结构化健康状态、错误、下次抓取时间；GitHub 子源附 `github: {owner,name,kind,branch,private}`；NodeSeek 订阅附 `nodeseek: {mode, has_cookie}`；关键词过滤附 `filter: {enabled, rules}`，见 §4.4） |
 | POST | `/feeds/discover` | `{ url, proxy_mode?, proxy_id? }` → `{ candidates: [{url,title}] }`；本身是 feed 则返回自身，HTML 页面则解析 `<link rel=alternate>` |
-| POST | `/feeds` | `{ url, folder_id?, proxy_mode?, proxy_id?, title?, user_agent?, fulltext?, interval?, enabled? }`；默认同步抓取一次（使用所传 UA/代理），失败则不保留并返回 422 `fetch_failed`；`enabled: false` 时跳过首抓直接暂停保存；重复 URL → 409 |
+| POST | `/feeds` | `{ url, folder_id?, proxy_mode?, proxy_id?, title?, user_agent?, fulltext?, interval?, enabled?, filter? }`；默认同步抓取一次（使用所传 UA/代理），失败则不保留并返回 422 `fetch_failed`；`enabled: false` 时跳过首抓直接暂停保存；重复 URL → 409 |
 | GET | `/feeds/{id}` | |
-| PATCH | `/feeds/{id}` | `{ title?, folder_id?, proxy_mode?, proxy_id?, enabled?, interval?, url?, fulltext?, user_agent? }`（`null` 清除）；仅在值实际变化时触发立即抓取，并在响应中返回 `refetch_scheduled`；`user_agent` 为 `null` 或空串表示跟随全局，不合格 → 422 `invalid_user_agent`；恢复启用会清除自动暂停与旧错误并立即抓取。`url` 只适用于普通订阅（GitHub 子源与 NodeSeek 订阅 → 422 `url_fixed`）：经 `safehttp` 校验（422 `invalid_url`），已被其他订阅使用 → 409 `duplicate`；改动后锁定 `public_salt`、丢弃旧地址的 ETag / Last-Modified / body hash / 图标 / 待确认重定向并立即抓取，已有文章保留 |
+| PATCH | `/feeds/{id}` | `{ title?, folder_id?, proxy_mode?, proxy_id?, enabled?, interval?, url?, fulltext?, user_agent?, filter? }`（`null` 清除）；仅在值实际变化时触发立即抓取，并在响应中返回 `refetch_scheduled`；`user_agent` 为 `null` 或空串表示跟随全局，不合格 → 422 `invalid_user_agent`；`filter` 为 `{enabled, rules: [{target, match, value}]}`，非法目标/语法 → 422 `invalid_filter`，变化时清空缓存、重算已存条目并抓取；恢复启用会清除自动暂停与旧错误并立即抓取。`url` 只适用于普通订阅（GitHub 子源与 NodeSeek 订阅 → 422 `url_fixed`）：经 `safehttp` 校验（422 `invalid_url`），已被其他订阅使用 → 409 `duplicate`；改动后锁定 `public_salt`、丢弃旧地址的 ETag / Last-Modified / body hash / 图标 / 待确认重定向并立即抓取，已有文章保留 |
 | DELETE | `/feeds/{id}` | |
 | POST | `/feeds/{id}/refresh` | 立即抓取；距上次抓取 < 30 s → 429，正在抓取 → 409 |
 | POST | `/feeds/{id}/test` | `{ url?, proxy_mode?, proxy_id?, user_agent? }`，缺省的项取订阅已保存的值；按这组设置抓取一次并尝试解析，**不修改订阅，也不影响调度**，用于保存前验证。返回 `{ ok, status, elapsed_ms, error, user_agent }`：`ok` 表示拿到了可解析的 Feed；`status` 为 HTTP 状态（网络错误时为 `null`）；`error` 为网络错误或解析失败的原因（仅 HTTP 状态非 2xx 时为 `null`）；`user_agent` 为实际发送的值 |
@@ -591,6 +599,7 @@ Cache-Control: no-store                        (/api/v1/*)
 | POST | `/feeds/bulk/delete` | `{ ids: [] }` → `{ deleted }`；已不存在的 id 跳过 |
 | POST | `/feeds/bulk/refresh` | `{ ids: [] }` → 202 `{ scheduled }`；只对启用的订阅生效 |
 | GET | `/entries` | `?view=all\|unread\|starred&feed_id&folder_id&cursor&limit(≤100，默认 page_size)&order=desc\|asc` → `{ items, next_cursor, newest_cursor }`（`newest_cursor` 为到达水位令牌，与 `order` 无关） |
+| GET | `/filtered` | 最近 200 条被关键词过滤隐藏的条目：`[{id, feed_id, feed_title, title, url, filtered_at}]`，按过滤时间倒序 |
 | GET | `/entries/{id}` | 含 `content_html`、`full_html` 与 `fulltext_tried` |
 | POST | `/entries/{id}/fulltext` | 抓取文章网页并提取正文（§5.7），返回带 `full_html` 的条目；没有可用正文 → 422 `no_fulltext` |
 | PATCH | `/entries/{id}` | `{ read?, starred? }` → 204 |
@@ -672,7 +681,7 @@ web/
 | `/folder/:id`（默认未读，`?view=all`）、`/feed/:id`（默认全部，`?view=unread`） | 阅读器（限定范围） |
 | `…?entry=:id` | 打开文章（窄屏为独立视图；首次打开压栈，上下篇替换） |
 | `/settings` | 设置（宽屏显示订阅分区；手机为分区索引） |
-| `/settings/{feeds,folders,github,opml,public,proxies,general,account}` | 设置分区；`/settings/feeds?status=problems&edit=:id&folder=:id\|none` 直达异常订阅、编辑与按文件夹筛选 |
+| `/settings/{feeds,folders,github,opml,filtered,public,proxies,general,account}` | 设置分区；`/settings/feeds?status=problems&edit=:id&folder=:id\|none` 直达异常订阅、编辑与按文件夹筛选；`/settings/filtered` 列出被关键词过滤隐藏的条目 |
 
 ### 10.4 交互
 - 布局：≥ 1024 px 三栏（侧栏 / 列表 / 正文）；768–1023 px 两栏；< 768 px 单栏堆叠。
@@ -683,6 +692,7 @@ web/
 - 失败：只有读取会话状态失败会挡住整个应用（启动失败卡片，标题「无法连接到 NanoRSS」，位置与登录卡片相同）。共享数据（订阅、文件夹、计数、设置、代理）按部分读取，某一部分没读到时，需要它的设置分区在原位显示失败块和「重试」，其他分区与阅读器照常可用；阅读器需要的部分没读到时，用一条带「重试」的 toast 说明（阅读器里没有对应的位置）。已经读到过的部分，之后刷新失败时保留屏幕上的内容。
 - 打开设置时，共享数据加载超过 300 ms 就显示页面轮廓（骨架），不出现整屏空白；更短的等待什么都不显示。
 - 添加订阅：先选驱动类型（当前 RSS/Atom、GitHub、NodeSeek），再在下方输入网址或选择驱动参数；GitHub 按仓库解析并显示子源，RSS/Atom 走发现与候选流程，NodeSeek 下方用分段控件选择 RSS / 网页抓取，网页抓取再显示可选的 Cookie 输入框；NodeSeek 不显示文件夹选择，网络设置与其他驱动一样放在可折叠的「网络设置」里。
+- 订阅编辑器的关键词过滤：卡片右上角是默认关闭的「启用」开关；启用后右上角有「添加」按钮，每行第一行是目标下拉框、匹配方式下拉框（包含/不包含）和移除按钮，可自动换行的多行表达式输入框独占下一行并占满整行；目标按驱动提供（通用标题/正文、标题、正文、作者/链接，GitHub 另有仓库/类型/分支），只做黑名单，命中即隐藏，保存沿用订阅编辑器的保存按钮。输入框接受逗号分隔的多个关键词（任意命中）以及 `and` / `or` / 括号表达式，随内容自动增高层数，最多十行后内部滚动。设置导航「内容」下在 OPML 后增加「已过滤」页面，展示文章标题、完整 URL 与订阅标题；订阅标题链接到 `/settings/feeds?edit=<feed_id>`，自动展开对应订阅的编辑设置。
 - 反馈：结果就在眼前的不再提示；需要说一句的写在操作发生的位置（行内状态、标题下、设置项说明），数秒后恢复；toast 只用于结果不在当前画面里的情况（添加订阅成功）和没有落点的失败。
 - 打开文章即标记已读（可在设置关闭）；乐观更新 + 失败回滚。
 - 状态：加载 / 失败 / 就绪等状态用判别联合表示（`{ is: 'failed', error }`），不用多个布尔值拼凑；异步响应只有在请求仍是“最新一次”时才写回，

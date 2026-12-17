@@ -50,6 +50,8 @@ export interface Feed {
   fulltext: boolean;
   /** This feed's own User-Agent; null follows the global setting. */
   user_agent: string | null;
+  /** Keyword blacklist rules evaluated before entries are stored. */
+  filter: FilterConfig;
   /** The feed's health as the server decides it; older servers leave it out (see `health()` in model/feeds.ts). */
   status?: FeedStatus;
   /** In the answer to a save: the server queued a fetch of this feed because of it. */
@@ -76,6 +78,28 @@ export interface GithubRef {
 export interface NodeseekRef {
   mode: 'rss' | 'web';
   has_cookie: boolean;
+}
+
+export type FilterMatch = 'contains' | 'not_contains';
+
+export interface FilterRule {
+  target: string;
+  match: FilterMatch;
+  value: string;
+}
+
+export interface FilterConfig {
+  enabled: boolean;
+  rules: FilterRule[];
+}
+
+export interface FilteredEntry {
+  id: number;
+  feed_id: number;
+  feed_title: string;
+  title: string;
+  url: string | null;
+  filtered_at: number;
 }
 
 export interface GithubToken {

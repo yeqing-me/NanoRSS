@@ -3,11 +3,12 @@
 use super::{ApiError, ApiJson, AppState};
 use crate::feed::{self, discover};
 use crate::fetch::{Fetcher, Outcome};
+use crate::filter::{self, FilterConfig};
 use crate::opml;
 use crate::safehttp::{self, SafeHttp, ua};
 use crate::store::feeds::{self as store_feeds, Changes, FeedInfo, NewFeed, ProxyMode};
 use crate::store::folders::{self, Folder};
-use crate::store::{self, Store, proxies, settings};
+use crate::store::{self, Store, entries, proxies, settings};
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -213,6 +214,9 @@ pub struct CreateFeed {
     /// `false`: subscribe paused, without a first fetch.
     #[serde(default = "default_true")]
     enabled: bool,
+    /// Keyword blacklist rules; disabled by default.
+    #[serde(default)]
+    filter: Option<FilterConfig>,
 }
 
 fn check_interval(secs: i64) -> Result<(), ApiError> {
@@ -227,7 +231,7 @@ fn check_interval(secs: i64) -> Result<(), ApiError> {
 /// is kept without a fetch.
 pub async fn create_feed(
     State(state): State<AppState>,
-    ApiJson(body): ApiJson<CreateFeed>,
+    ApiJson(mut body): ApiJson<CreateFeed>,
 ) -> Result<(StatusCode, Json<FeedInfo>), ApiError> {
     let s = &state.inner;
     let url = feed_url(&body.url, s.fetcher.http()).map_err(|m| ApiError::invalid("invalid_url", m))?;
@@ -235,6 +239,10 @@ pub async fn create_feed(
     let user_agent = body.user_agent.as_deref().map(clean_user_agent).transpose()?.flatten();
     if let Some(secs) = body.interval {
         check_interval(secs)?;
+    }
+    if let Some(filter) = &mut body.filter {
+        filter::dedupe_config(filter);
+        filter::validate_config(filter).map_err(|m| ApiError::invalid("invalid_filter", m))?;
     }
     let placeholder = url.host_str().unwrap_or_default().to_owned();
     let feed = NewFeed {
@@ -251,6 +259,7 @@ pub async fn create_feed(
         fulltext: body.fulltext.then_some(true),
         interval_override: body.interval.map(Some),
         enabled: (!enabled).then_some(false),
+        filter: body.filter,
         ..Default::default()
     };
     let id = s
@@ -329,6 +338,8 @@ pub struct UpdateFeed {
     /// This subscription's own `User-Agent`; `null` or `""` follows the global setting.
     #[serde(default, deserialize_with = "store::double_option")]
     user_agent: Option<Option<String>>,
+    /// Keyword blacklist rules; omitted leaves them unchanged.
+    filter: Option<FilterConfig>,
 }
 
 /// How many subscriptions one bulk request may name.
@@ -466,7 +477,7 @@ pub async fn refresh_many(
 pub async fn update_feed(
     State(state): State<AppState>,
     Path(id): Path<i64>,
-    ApiJson(body): ApiJson<UpdateFeed>,
+    ApiJson(mut body): ApiJson<UpdateFeed>,
 ) -> Result<Json<FeedInfo>, ApiError> {
     let user_title = match body.title {
         Some(Some(t)) => Some(clean_title(&t)?),
@@ -478,6 +489,10 @@ pub async fn update_feed(
     }
     if body.proxy_mode.is_none() && body.proxy_id.is_some() {
         return Err(ApiError::invalid("invalid_proxy", "set proxy_mode together with proxy_id"));
+    }
+    if let Some(filter) = &mut body.filter {
+        filter::dedupe_config(filter);
+        filter::validate_config(filter).map_err(|m| ApiError::invalid("invalid_filter", m))?;
     }
     let user_agent = match &body.user_agent {
         Some(Some(raw)) => Some(clean_user_agent(raw)?),
@@ -500,11 +515,13 @@ pub async fn update_feed(
         url,
         fulltext: body.fulltext,
         user_agent,
+        filter: body.filter,
     };
     let wake = changes.enabled == Some(true)
         || changes.proxy.is_some()
         || changes.url.is_some()
-        || changes.user_agent.is_some();
+        || changes.user_agent.is_some()
+        || changes.filter.is_some();
     let fulltext_on = changes.fulltext == Some(true);
     let info = s
         .store
@@ -551,6 +568,11 @@ pub async fn update_feed(
         s.fetcher.queue_fulltext(id);
     }
     Ok(Json(info))
+}
+
+/// Entries hidden by subscription keyword filters, newest first.
+pub async fn list_filtered(State(state): State<AppState>) -> Result<Json<Vec<entries::FilteredEntry>>, ApiError> {
+    Ok(Json(state.inner.store.read(|c| entries::list_filtered(c, 200)).await?))
 }
 
 /// The stored site icon. Its URL carries the icon's version (`FeedInfo::icon`), so it can be cached for good.

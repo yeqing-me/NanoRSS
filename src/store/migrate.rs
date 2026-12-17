@@ -16,6 +16,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0009_state_and_identity", include_str!("../../migrations/0009_state_and_identity.sql")),
     ("0010_nodeseek", include_str!("../../migrations/0010_nodeseek.sql")),
     ("0011_nodeseek_cursor", include_str!("../../migrations/0011_nodeseek_cursor.sql")),
+    ("0012_keyword_filter", include_str!("../../migrations/0012_keyword_filter.sql")),
 ];
 
 pub fn latest_version() -> i64 {
@@ -161,10 +162,11 @@ mod tests {
     #[test]
     fn nodeseek_cursor_backfills_from_existing_entries_and_tombstones() {
         let mut conn = Connection::open_in_memory().unwrap();
-        for (name, sql) in &MIGRATIONS[..MIGRATIONS.len() - 1] {
+        let upto = MIGRATIONS.iter().position(|(name, _)| *name == "0011_nodeseek_cursor").unwrap();
+        for (name, sql) in &MIGRATIONS[..upto] {
             conn.execute_batch(sql).unwrap_or_else(|e| panic!("{name}: {e}"));
         }
-        conn.pragma_update(None, "user_version", (MIGRATIONS.len() - 1) as i64).unwrap();
+        conn.pragma_update(None, "user_version", upto as i64).unwrap();
         conn.execute_batch(
             "INSERT INTO feeds (id, kind, url, title, next_fetch_at, created_at, updated_at, nodeseek_mode)
                VALUES (1, 'feed', 'https://www.nodeseek.com/?sortBy=postTime', 'NodeSeek', 100, 10, 10, 'web'),

@@ -1660,6 +1660,48 @@ async fn a_subscription_can_start_with_its_settings() {
 }
 
 #[tokio::test]
+async fn keyword_filter_validates_hides_and_lists_entries() {
+    let api = Api::new().await;
+    let id = api.subscribe("/filter.xml", &["Ad", "Normal"]).await;
+    let bad = json!({"filter": {"enabled": true, "rules": [{"target": "nope", "match": "contains", "value": "ad"}]}});
+    assert_eq!(api.patch(&format!("/feeds/{id}"), bad).await.code(), "invalid_filter");
+    let bad_expr =
+        json!({"filter": {"enabled": true, "rules": [{"target": "title", "match": "contains", "value": "广告 and"}]}});
+    assert_eq!(api.patch(&format!("/feeds/{id}"), bad_expr).await.code(), "invalid_filter");
+
+    let body = json!({"filter": {"enabled": true, "rules": [
+        {"target": "title", "match": "contains", "value": "ad"}
+    ]}});
+    let r = api.patch(&format!("/feeds/{id}"), body).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["filter"]["enabled"], true);
+    let filtered = api.get("/filtered").await;
+    assert_eq!(filtered.status, StatusCode::OK);
+    let rows = filtered.body.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{:?}", filtered.body);
+    assert_eq!(rows[0]["title"], "Ad");
+    assert_eq!(rows[0]["feed_id"], id);
+    assert_eq!(rows[0]["feed_title"], "Feed /filter.xml");
+
+    let r = api.patch(&format!("/feeds/{id}"), json!({"filter": {"enabled": false, "rules": []}})).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(api.get("/filtered").await.body.as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn keyword_filter_save_removes_duplicate_terms() {
+    let api = Api::new().await;
+    let id = api.subscribe("/dedupe.xml", &["One", "Two"]).await;
+    let value = " 广告 , vps, 广告, 收Zouter, 收zouter, 'a,b', 'A,B', 出 BageVM ";
+    let body = json!({"filter": {"enabled": true, "rules": [
+        {"target": "title", "match": "contains", "value": value}
+    ]}});
+    let r = api.patch(&format!("/feeds/{id}"), body).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["filter"]["rules"][0]["value"], "广告,vps,收Zouter,'a,b',出 BageVM");
+}
+
+#[tokio::test]
 async fn fixed_interval_accepts_one_minute_and_rejects_less() {
     let api = Api::new().await;
     api.serve("/f", rss("F", &["a"]));

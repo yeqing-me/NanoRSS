@@ -63,6 +63,8 @@ export function words(e: unknown, api: ApiLike | null, tr: Tr, zh = true): Words
       return own(tr('Cookie 无效'));
     case 'invalid_mode':
       return own(tr('抓取方式无效'));
+    case 'invalid_filter':
+      return own(tr('过滤规则无效'));
     case 'invalid_repo':
       return own(tr('请输入 owner/repo 或 GitHub 仓库地址'));
     case 'private_repo':

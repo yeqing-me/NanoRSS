@@ -1,9 +1,11 @@
 //! Entry upserts (docs/design.md §4.3).
 
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
 use std::collections::HashSet;
 
 use super::feeds::ProxyMode;
+use crate::filter::{self, FilterFields};
 
 /// What is needed to fetch the full text of one entry: its link and its feed's route.
 #[derive(Debug, Clone)]
@@ -82,7 +84,9 @@ pub fn seen_keys(conn: &Connection, feed_id: i64) -> anyhow::Result<HashSet<Stri
     let mut st = conn.prepare_cached(
         "SELECT dedupe_key FROM entries WHERE feed_id = ?1
          UNION
-         SELECT dedupe_key FROM entry_tombstones WHERE feed_id = ?1",
+         SELECT dedupe_key FROM entry_tombstones WHERE feed_id = ?1
+         UNION
+         SELECT dedupe_key FROM filtered_entries WHERE feed_id = ?1",
     )?;
     let rows = st.query_map([feed_id], |r| r.get::<_, String>(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -128,8 +132,18 @@ pub fn upsert(
     oldest_allowed: i64,
 ) -> anyhow::Result<UpsertStats> {
     let mut stats = UpsertStats::default();
+    let filter = filter::load(conn, feed_id)?;
     let mut tombstoned =
         conn.prepare_cached("SELECT 1 FROM entry_tombstones WHERE feed_id = ?1 AND dedupe_key = ?2")?;
+    let mut filtered_insert = conn.prepare_cached(
+        "INSERT INTO filtered_entries (feed_id, dedupe_key, url, title, filtered_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(feed_id, dedupe_key) DO UPDATE SET
+             url = excluded.url, title = excluded.title, filtered_at = excluded.filtered_at",
+    )?;
+    let mut filtered_delete =
+        conn.prepare_cached("DELETE FROM filtered_entries WHERE feed_id = ?1 AND dedupe_key = ?2")?;
+    let mut entry_delete = conn.prepare_cached("DELETE FROM entries WHERE id = ?1")?;
     let mut existing = conn.prepare_cached(
         "SELECT id, content_hash, source_hash, url FROM entries WHERE feed_id = ?1 AND dedupe_key = ?2",
     )?;
@@ -155,6 +169,23 @@ pub fn upsert(
         let found: Option<Stored> = existing
             .query_row(params![feed_id, e.dedupe_key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
             .optional()?;
+        if let Some(filter) = &filter
+            && filter.matches(&FilterFields {
+                title: &e.title,
+                content_html: e.content_html.as_deref(),
+                summary_text: e.summary_text.as_deref(),
+                author: e.author.as_deref(),
+                url: e.url.as_deref(),
+            })
+        {
+            if let Some((id, _, _, _)) = &found {
+                entry_delete.execute([id])?;
+            }
+            filtered_insert.execute(params![feed_id, e.dedupe_key, e.url, e.title, now])?;
+            stats.skipped += 1;
+            return Ok(true);
+        }
+        filtered_delete.execute(params![feed_id, e.dedupe_key])?;
         let source = e.source_hash.as_ref().map(|h| &h[..]);
         match found {
             Some((id, hash, stored, _)) if hash == e.content_hash => {
@@ -219,6 +250,89 @@ pub fn upsert(
         one(e, &mut stats, false)?;
     }
     Ok(stats)
+}
+
+/// Forget the current filtered list before a filter change is applied to the feed's stored entries.
+pub fn reset_filtered(conn: &Connection, feed_id: i64) -> anyhow::Result<()> {
+    conn.execute("DELETE FROM filtered_entries WHERE feed_id = ?1", [feed_id])?;
+    Ok(())
+}
+
+/// Re-evaluate the feed's stored entries against its current filter, hiding matches without touching the source.
+pub fn apply_filter_to_existing(conn: &Connection, feed_id: i64, now: i64) -> anyhow::Result<usize> {
+    let Some(filter) = filter::load(conn, feed_id)? else { return Ok(0) };
+    let mut st = conn.prepare(
+        "SELECT id, dedupe_key, url, title, author, content_html, summary_text FROM entries WHERE feed_id = ?1",
+    )?;
+    let rows = st.query_map([feed_id], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Option<String>>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, Option<String>>(4)?,
+            r.get::<_, Option<String>>(5)?,
+            r.get::<_, Option<String>>(6)?,
+        ))
+    })?;
+    let mut hits = Vec::new();
+    for row in rows {
+        let (id, key, url, title, author, content_html, summary_text) = row?;
+        if filter.matches(&FilterFields {
+            title: &title,
+            content_html: content_html.as_deref(),
+            summary_text: summary_text.as_deref(),
+            author: author.as_deref(),
+            url: url.as_deref(),
+        }) {
+            hits.push((id, key, url, title));
+        }
+    }
+    drop(st);
+    let mut delete = conn.prepare_cached("DELETE FROM entries WHERE id = ?1")?;
+    let mut insert = conn.prepare_cached(
+        "INSERT INTO filtered_entries (feed_id, dedupe_key, url, title, filtered_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(feed_id, dedupe_key) DO UPDATE SET
+             url = excluded.url, title = excluded.title, filtered_at = excluded.filtered_at",
+    )?;
+    let mut hidden = 0;
+    for (id, key, url, title) in hits {
+        delete.execute([id])?;
+        insert.execute(params![feed_id, key, url, title, now])?;
+        hidden += 1;
+    }
+    Ok(hidden)
+}
+
+/// An entry hidden by a feed's keyword filter, as shown on the Filtered settings page.
+#[derive(Debug, Clone, Serialize)]
+pub struct FilteredEntry {
+    pub id: i64,
+    pub feed_id: i64,
+    pub feed_title: String,
+    pub title: String,
+    pub url: Option<String>,
+    pub filtered_at: i64,
+}
+
+pub fn list_filtered(conn: &Connection, limit: i64) -> anyhow::Result<Vec<FilteredEntry>> {
+    let mut st = conn.prepare_cached(
+        "SELECT fe.id, fe.feed_id, COALESCE(f.user_title, f.title), fe.title, fe.url, fe.filtered_at
+         FROM filtered_entries fe JOIN feeds f ON f.id = fe.feed_id
+         ORDER BY fe.filtered_at DESC, fe.id DESC LIMIT ?1",
+    )?;
+    let rows = st.query_map([limit], |r| {
+        Ok(FilteredEntry {
+            id: r.get(0)?,
+            feed_id: r.get(1)?,
+            feed_title: r.get(2)?,
+            title: r.get(3)?,
+            url: r.get(4)?,
+            filtered_at: r.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// Count the entries a parse left unconverted ([`Unchanged`]) as [`upsert`] would have counted them: skipped when
@@ -328,6 +442,32 @@ mod tests {
             let (full, at): (Option<String>, Option<i64>) =
                 tx.query_row("SELECT full_html, full_at FROM entries", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
             assert_eq!((full, at), (None, None));
+            Ok(())
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn keyword_filter_hides_matching_entries_and_records_them() {
+        use crate::filter::{FilterOp, FilterRule};
+        with_feed(|tx, feed| {
+            let rules = vec![FilterRule { target: "title".into(), op: FilterOp::Contains, value: "广告".into() }];
+            tx.execute(
+                "UPDATE feeds SET filter_enabled = 1, filter_rules = ?1 WHERE id = ?2",
+                params![serde_json::to_string(&rules)?, feed],
+            )?;
+            let ad = entry("ad", "https://a.test/ad", "广告帖", Some(NOW));
+            let ok = entry("ok", "https://a.test/ok", "普通帖", Some(NOW));
+            let stats = upsert(tx, feed, &[ad, ok], NOW, 0)?;
+            assert_eq!((stats.inserted, stats.skipped), (1, 1));
+            assert_eq!(tx.query_row("SELECT COUNT(*) FROM entries", [], |r| r.get::<_, i64>(0))?, 1);
+            let filtered = list_filtered(tx, 10)?;
+            assert_eq!(filtered.len(), 1);
+            assert_eq!(
+                (filtered[0].title.as_str(), filtered[0].url.as_deref(), filtered[0].feed_title.as_str()),
+                ("广告帖", Some("https://a.test/ad"), "t")
+            );
+            assert!(seen_keys(tx, feed)?.contains("ad"));
             Ok(())
         })
         .await;

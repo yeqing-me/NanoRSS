@@ -565,5 +565,21 @@
  "Cookie（可选）": "Cookie (optional)",
  "由 NodeSeek 驱动决定，不能修改": "Set by the NodeSeek driver; cannot be changed",
  "Cookie 无效": "Invalid Cookie",
- "抓取方式无效": "Invalid fetch mode"
+ "抓取方式无效": "Invalid fetch mode",
+  "关键词过滤": "Keyword filter",
+  "启用": "Enable",
+  "标题/正文": "Title / body",
+  "正文": "Body",
+ "作者": "Author",
+ "链接": "Link",
+ "仓库": "Repository",
+ "分支": "Branch",
+ "包含": "Contains",
+ "不包含": "Does not contain",
+ "关键词表达式": "Keyword expression",
+ "请输入关键词表达式": "Enter a keyword expression",
+ "表达式无效": "Invalid expression",
+ "过滤规则无效": "Invalid filter rules",
+ "已过滤": "Filtered",
+ "没有被过滤的文章": "No filtered articles"
 }

@@ -109,6 +109,27 @@ test('unsaved settings wait while another section is used, and the navigation sa
   expect(await asksBeforeLeaving(page)).toBe(false);
 });
 
+test('a keyword filter hides matching entries and the filtered page links back to the feed editor', async ({ page, app }) => {
+  await app.subscribe('a');
+  await page.goto('/settings/feeds');
+  await page.locator('[data-edit]').first().click();
+  const filterSwitch = page.getByRole('switch', { name: '启用', exact: true });
+  await expect(filterSwitch).not.toBeChecked();
+  await filterSwitch.check();
+  await page.getByRole('button', { name: '添加', exact: true }).click();
+  await page.locator('#ef-filter-value-0').fill("'Weekly 12', 'weekly 12', 'Weekly 12'");
+  await page.locator('form.table__edit .formactions .btn--primary').click();
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible();
+
+  await page.goto('/settings/filtered');
+  await expect(page.getByRole('link', { name: 'Local First Weekly 12' })).toBeVisible();
+  const feedLink = page.getByRole('link', { name: 'Local First Weekly', exact: true });
+  await expect(feedLink).toBeVisible();
+  await feedLink.click();
+  await expect(page).toHaveURL(/\/settings\/feeds\?edit=\d+$/);
+  await expect(page.locator('#ef-filter-value-0')).toHaveValue("'Weekly 12'");
+});
+
 test('the privacy page edits the Referer whitelist as a list', async ({ page }) => {
   await page.goto('/settings/proxies');
   await page.locator('a.navitem[href="/settings/privacy"]').click();

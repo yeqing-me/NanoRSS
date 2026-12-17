@@ -147,6 +147,7 @@ pub fn router(state: AppState) -> Router {
         .route("/feeds/{id}/refresh", post(feeds::refresh_feed))
         .route("/feeds/{id}/test", post(feeds::test_feed))
         .route("/feeds/{id}/icon", get(feeds::feed_icon))
+        .route("/filtered", get(feeds::list_filtered))
         .route("/entries", get(reading::list_entries))
         .route("/entries/mark-read", post(reading::mark_read))
         .route("/entries/{id}", get(reading::get_entry).patch(reading::update_entry))

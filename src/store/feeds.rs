@@ -3,6 +3,8 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
+use crate::filter::FilterConfig;
+
 /// Permanent redirects must point to the same URL this many fetches in a row
 /// before the subscription URL is rewritten (docs/design.md §5.3).
 pub const REDIRECT_CONFIRMATIONS: i64 = 3;
@@ -106,6 +108,8 @@ pub struct FeedInfo {
     pub fulltext: bool,
     /// This feed's own `User-Agent`; `None` follows the global setting.
     pub user_agent: Option<String>,
+    /// Keyword blacklist rules evaluated before an entry is stored.
+    pub filter: FilterConfig,
     /// Where the feed stands, derived from the fields above: one value for the UI to switch on.
     pub status: FeedStatus,
     /// Set by an update: whether it made the feed due right away (a new address, route or name, a resume).
@@ -199,12 +203,13 @@ const INFO_SELECT: &str = "SELECT id, kind, url, site_url, COALESCE(user_title, 
                             'private', json(CASE r.is_private WHEN 0 THEN 'false' ELSE 'true' END))
          FROM github_sources s JOIN github_repos r ON r.id = s.repo_id WHERE s.feed_id = feeds.id),
         (SELECT i.checked_at FROM feed_icons i WHERE i.feed_id = feeds.id AND i.data IS NOT NULL), fulltext,
-        user_agent, nodeseek_mode, cookie_enc IS NOT NULL
+        user_agent, nodeseek_mode, cookie_enc IS NOT NULL, filter_enabled, filter_rules
      FROM feeds";
 
 fn info(r: &rusqlite::Row<'_>) -> rusqlite::Result<FeedInfo> {
     let nodeseek_mode: Option<String> = r.get(25)?;
     let has_cookie: bool = r.get(26)?;
+    let filter_rules: String = r.get(28)?;
     let mut info = FeedInfo {
         id: r.get(0)?,
         kind: r.get(1)?,
@@ -232,6 +237,7 @@ fn info(r: &rusqlite::Row<'_>) -> rusqlite::Result<FeedInfo> {
         icon: r.get(22)?,
         fulltext: r.get(23)?,
         user_agent: r.get(24)?,
+        filter: FilterConfig { enabled: r.get(27)?, rules: serde_json::from_str(&filter_rules).unwrap_or_default() },
         status: FeedStatus::Pending,
         refetch_scheduled: None,
     };
@@ -273,6 +279,8 @@ pub struct Changes {
     pub fulltext: Option<bool>,
     /// Already checked; `Some(None)` goes back to following the global setting.
     pub user_agent: Option<Option<String>>,
+    /// Keyword blacklist configuration.
+    pub filter: Option<FilterConfig>,
 }
 
 /// What [`update`] did.
@@ -333,6 +341,25 @@ pub fn update(conn: &Connection, id: i64, changes: &Changes, now: i64) -> anyhow
     }
     if let Some(on) = changes.fulltext {
         conn.execute("UPDATE feeds SET fulltext = ?2 WHERE id = ?1", params![id, on])?;
+    }
+    if let Some(filter) = &changes.filter {
+        let rules = serde_json::to_string(&filter.rules)?;
+        let changed = conn.execute(
+            "UPDATE feeds SET filter_enabled = ?2, filter_rules = ?3
+             WHERE id = ?1 AND (filter_enabled <> ?2 OR filter_rules <> ?3)",
+            params![id, filter.enabled, rules],
+        )? == 1;
+        if changed {
+            reconfigured = true;
+            // Re-evaluate the source from the start and let previously hidden entries return after the change.
+            conn.execute(
+                "UPDATE feeds SET etag = NULL, last_modified = NULL, body_hash = NULL,
+                        next_fetch_at = MIN(next_fetch_at, ?2) WHERE id = ?1",
+                params![id, now],
+            )?;
+            super::entries::reset_filtered(conn, id)?;
+            super::entries::apply_filter_to_existing(conn, id, now)?;
+        }
     }
     if let Some(interval) = changes.interval_override {
         // A shorter fixed interval takes effect now, not after the longer wait planned before it.

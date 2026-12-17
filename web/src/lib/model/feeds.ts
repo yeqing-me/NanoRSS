@@ -1,6 +1,7 @@
 // What the subscriptions page lists, picks and sends.
 
-import type { Feed, ProxyMode } from '../api/types';
+import type { Feed, FilterConfig, ProxyMode } from '../api/types';
+import { cleanFilter, cloneFilter, sameFilter } from './filter.ts';
 
 type Row = Pick<Feed, 'id' | 'title' | 'url' | 'folder_id' | 'enabled' | 'error_count' | 'status'>;
 
@@ -137,6 +138,7 @@ export interface FeedForm {
   fulltext: boolean;
   /** '' follows the global User-Agent */
   ua: string;
+  filter: FilterConfig;
 }
 
 export function feedForm(f: Feed): FeedForm {
@@ -149,6 +151,7 @@ export function feedForm(f: Feed): FeedForm {
     enabled: f.enabled,
     fulltext: f.fulltext,
     ua: f.user_agent ?? '',
+    filter: cloneFilter(f.filter),
   };
 }
 
@@ -160,7 +163,12 @@ export const intervalFor = (fixed: boolean, defaultSeconds: number | undefined):
   fixed ? Math.max(1, Math.round((defaultSeconds ?? 3600) / 60)) : null;
 
 /** The form as it is sent: the address and the User-Agent without the spaces around them. */
-export const trimmed = (form: FeedForm): FeedForm => ({ ...form, url: form.url.trim(), ua: form.ua.trim() });
+export const trimmed = (form: FeedForm): FeedForm => ({
+  ...form,
+  url: form.url.trim(),
+  ua: form.ua.trim(),
+  filter: cleanFilter(form.filter),
+});
 
 /** The address was changed. A GitHub feed's address is the repository's and a NodeSeek feed's is the driver's. */
 export const moved = (sent: FeedForm, was: Feed): boolean => !was.github && !was.nodeseek && sent.url !== was.url;
@@ -185,13 +193,18 @@ export function feedPatch(sent: FeedForm, was: Feed): Record<string, unknown> {
   if (interval !== (was.interval_override || null)) patch.interval = interval;
   if (sent.fulltext !== was.fulltext) patch.fulltext = sent.fulltext;
   if (sent.ua !== (was.user_agent ?? '')) patch.user_agent = sent.ua || null;
+  if (!sameFilter(sent.filter, was.filter)) patch.filter = sent.filter;
   if (moved(sent, was)) patch.url = sent.url;
   return patch;
 }
 
 /** A save the server answers by fetching the feed at once: a new address, route or User-Agent, or a resumed feed. */
 export const refetches = (sent: FeedForm, was: Feed): boolean =>
-  moved(sent, was) || (sent.enabled && !was.enabled) || sent.net !== networkValue(was.proxy_mode, was.proxy_id) || sent.ua !== (was.user_agent ?? '');
+  moved(sent, was) ||
+  (sent.enabled && !was.enabled) ||
+  sent.net !== networkValue(was.proxy_mode, was.proxy_id) ||
+  sent.ua !== (was.user_agent ?? '') ||
+  !sameFilter(sent.filter, was.filter);
 
 /** Whether to follow the fetch a save started: the server says so when it can, else it is worked out from the form. */
 export const followsSave = (saved: Pick<Feed, 'refetch_scheduled'>, sent: FeedForm, was: Feed): boolean => saved.refetch_scheduled ?? refetches(sent, was);
@@ -218,5 +231,6 @@ export function resubscription(f: Feed, folderExists: boolean): Record<string, u
     fulltext: f.fulltext,
     interval: f.interval_override,
     enabled: f.enabled,
+    filter: f.filter,
   };
 }
