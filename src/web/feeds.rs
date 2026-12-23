@@ -575,6 +575,17 @@ pub async fn list_filtered(State(state): State<AppState>) -> Result<Json<Vec<ent
     Ok(Json(state.inner.store.read(|c| entries::list_filtered(c, 200)).await?))
 }
 
+/// Remove selected entries from the filtered list; they are tombstoned so later fetches do not bring them back.
+pub async fn delete_filtered(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<Ids>,
+) -> Result<Json<Deleted>, ApiError> {
+    check_ids(&body.ids)?;
+    let now = store::now();
+    let deleted = state.inner.store.write(move |tx| entries::delete_filtered(tx, &body.ids, now)).await?;
+    Ok(Json(Deleted { deleted }))
+}
+
 /// The stored site icon. Its URL carries the icon's version (`FeedInfo::icon`), so it can be cached for good.
 pub async fn feed_icon(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Response, ApiError> {
     let icon = state.inner.store.read(move |c| crate::store::icons::get(c, id)).await?;

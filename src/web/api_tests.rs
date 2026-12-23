@@ -1682,6 +1682,15 @@ async fn keyword_filter_validates_hides_and_lists_entries() {
     assert_eq!(rows[0]["title"], "Ad");
     assert_eq!(rows[0]["feed_id"], id);
     assert_eq!(rows[0]["feed_title"], "Feed /filter.xml");
+    assert_eq!(rows[0]["matched_rule"]["target"], "title");
+    assert_eq!(rows[0]["matched_rule"]["match"], "contains");
+    assert_eq!(rows[0]["matched_rule"]["matched"], "ad");
+
+    let filtered_id = rows[0]["id"].as_i64().unwrap();
+    let r = api.post("/filtered/delete", json!({"ids": [filtered_id, 999999]})).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["deleted"], 1);
+    assert_eq!(api.get("/filtered").await.body.as_array().unwrap().len(), 0);
 
     let r = api.patch(&format!("/feeds/{id}"), json!({"filter": {"enabled": false, "rules": []}})).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);

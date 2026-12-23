@@ -28,6 +28,15 @@ pub struct FilterRule {
     pub value: String,
 }
 
+/// The concrete part of a rule that hid an entry, shown on the Filtered page.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MatchedRule {
+    pub target: String,
+    #[serde(rename = "match")]
+    pub op: FilterOp,
+    pub matched: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FilterConfig {
     #[serde(default)]
@@ -270,8 +279,8 @@ fn has_boolean_syntax(segment: &str) -> bool {
     segment.split_whitespace().any(|word| word.eq_ignore_ascii_case("and") || word.eq_ignore_ascii_case("or"))
 }
 
-/// Parse a rule value: comma-separated OR alternatives; plain segments are literal phrases.
-fn parse_filter_expr(input: &str) -> Result<Expr, String> {
+/// Parse a rule value into comma-separated OR alternatives, keeping each segment's original spelling.
+fn parse_filter_segments(input: &str) -> Result<Vec<(Expr, String)>, String> {
     let input = input.trim();
     if input.is_empty() {
         return Err("expression is empty".into());
@@ -285,17 +294,26 @@ fn parse_filter_expr(input: &str) -> Result<Expr, String> {
         if segment.is_empty() {
             return Err("empty keyword".into());
         }
-        terms.push(if has_boolean_syntax(segment) { parse_expr(segment)? } else { Expr::Term(segment.to_lowercase()) });
+        let expr = if has_boolean_syntax(segment) { parse_expr(segment)? } else { Expr::Term(segment.to_lowercase()) };
+        terms.push((expr, segment.to_owned()));
     }
-    let mut terms = terms.into_iter();
-    let first = terms.next().ok_or_else(|| "expression is empty".to_string())?;
-    Ok(terms.fold(first, |left, right| Expr::Or(Box::new(left), Box::new(right))))
+    if terms.is_empty() {
+        return Err("expression is empty".into());
+    }
+    Ok(terms)
 }
 
-fn compile_rule(rule: &FilterRule) -> Result<(Target, FilterOp, Expr), String> {
+#[derive(Debug, Clone)]
+struct CompiledSegment {
+    expr: Expr,
+    text: String,
+}
+
+fn compile_rule(rule: &FilterRule) -> Result<(Target, FilterOp, Vec<CompiledSegment>), String> {
     let target = Target::parse(rule.target.trim()).ok_or_else(|| format!("unknown target: {}", rule.target))?;
-    let expr = parse_filter_expr(&rule.value)?;
-    Ok((target, rule.op, expr))
+    let segments =
+        parse_filter_segments(&rule.value)?.into_iter().map(|(expr, text)| CompiledSegment { expr, text }).collect();
+    Ok((target, rule.op, segments))
 }
 
 /// Trim comma-separated terms and remove duplicates case-insensitively, keeping first occurrence order.
@@ -336,9 +354,10 @@ pub fn validate_config(config: &FilterConfig) -> Result<(), String> {
 
 #[derive(Debug, Clone)]
 struct CompiledRule {
+    rule: FilterRule,
     target: Target,
     op: FilterOp,
-    expr: Expr,
+    segments: Vec<CompiledSegment>,
 }
 
 #[derive(Debug, Clone)]
@@ -359,37 +378,63 @@ pub struct FilterFields<'a> {
 }
 
 impl CompiledFilter {
+    #[cfg(test)]
     pub fn matches(&self, fields: &FilterFields<'_>) -> bool {
+        self.matched_rule(fields).is_some()
+    }
+
+    /// The first rule that hides this entry, in rule order, with the concrete segment that matched.
+    pub fn matched_rule(&self, fields: &FilterFields<'_>) -> Option<MatchedRule> {
         let mut content: Option<String> = None;
         let mut combined: Option<String> = None;
         for rule in &self.rules {
-            let hit = match rule.target {
-                Target::TitleContent => {
-                    let text = combined.get_or_insert_with(|| {
-                        format!("{}\n{}", fields.title.to_lowercase(), content_text(fields).to_lowercase())
-                    });
-                    rule.expr.eval(text)
-                }
-                Target::Title => rule.expr.eval(&fields.title.to_lowercase()),
-                Target::Content => {
-                    let text = content.get_or_insert_with(|| content_text(fields).to_lowercase());
-                    rule.expr.eval(text)
-                }
-                Target::Author => rule.expr.eval(&fields.author.unwrap_or_default().to_lowercase()),
-                Target::Url => rule.expr.eval(&fields.url.unwrap_or_default().to_lowercase()),
-                Target::GithubRepo => rule.expr.eval(self.github_repo.as_deref().unwrap_or_default()),
-                Target::GithubKind => rule.expr.eval(self.github_kind.as_deref().unwrap_or_default()),
-                Target::GithubBranch => rule.expr.eval(self.github_branch.as_deref().unwrap_or_default()),
+            let eval = |segment: &CompiledSegment, content: &mut Option<String>, combined: &mut Option<String>| {
+                eval_target(rule.target, &segment.expr, fields, self, content, combined)
             };
             let matched = match rule.op {
-                FilterOp::Contains => hit,
-                FilterOp::NotContains => !hit,
+                FilterOp::Contains => rule
+                    .segments
+                    .iter()
+                    .find(|segment| eval(segment, &mut content, &mut combined))
+                    .map(|segment| segment.text.clone()),
+                FilterOp::NotContains => {
+                    let any = rule.segments.iter().any(|segment| eval(segment, &mut content, &mut combined));
+                    (!any).then(|| rule.rule.value.clone())
+                }
             };
-            if matched {
-                return true;
+            if let Some(matched) = matched {
+                return Some(MatchedRule { target: rule.rule.target.trim().to_owned(), op: rule.op, matched });
             }
         }
-        false
+        None
+    }
+}
+
+fn eval_target(
+    target: Target,
+    expr: &Expr,
+    fields: &FilterFields<'_>,
+    filter: &CompiledFilter,
+    content: &mut Option<String>,
+    combined: &mut Option<String>,
+) -> bool {
+    match target {
+        Target::TitleContent => {
+            let text = combined.get_or_insert_with(|| {
+                format!("{}\n{}", fields.title.to_lowercase(), content_text(fields).to_lowercase())
+            });
+            expr.eval(text)
+        }
+        Target::Title => expr.eval(&fields.title.to_lowercase()),
+        Target::Content => {
+            let text = content.get_or_insert_with(|| content_text(fields).to_lowercase());
+            expr.eval(text)
+        }
+        Target::Author => expr.eval(&fields.author.unwrap_or_default().to_lowercase()),
+        Target::Url => expr.eval(&fields.url.unwrap_or_default().to_lowercase()),
+        Target::GithubRepo => expr.eval(filter.github_repo.as_deref().unwrap_or_default()),
+        Target::GithubKind => expr.eval(filter.github_kind.as_deref().unwrap_or_default()),
+        Target::GithubBranch => expr.eval(filter.github_branch.as_deref().unwrap_or_default()),
     }
 }
 
@@ -421,7 +466,7 @@ pub fn load(conn: &Connection, feed_id: i64) -> anyhow::Result<Option<CompiledFi
     let mut compiled = Vec::new();
     for rule in rules {
         match compile_rule(&rule) {
-            Ok((target, op, expr)) => compiled.push(CompiledRule { target, op, expr }),
+            Ok((target, op, segments)) => compiled.push(CompiledRule { rule, target, op, segments }),
             Err(e) => tracing::warn!(feed = feed_id, error = %e, "ignoring invalid keyword filter rule"),
         }
     }
@@ -451,12 +496,17 @@ pub fn load(conn: &Connection, feed_id: i64) -> anyhow::Result<Option<CompiledFi
 mod tests {
     use super::*;
 
+    fn segments(expr: &str) -> Vec<CompiledSegment> {
+        parse_filter_segments(expr).unwrap().into_iter().map(|(expr, text)| CompiledSegment { expr, text }).collect()
+    }
+
     fn hit(expr: &str, text: &str) -> bool {
         let compiled = CompiledFilter {
             rules: vec![CompiledRule {
+                rule: FilterRule { target: "title".into(), op: FilterOp::Contains, value: expr.into() },
                 target: Target::Title,
                 op: FilterOp::Contains,
-                expr: parse_filter_expr(expr).unwrap(),
+                segments: segments(expr),
             }],
             github_repo: None,
             github_kind: None,
@@ -484,9 +534,14 @@ mod tests {
     fn title_content_matches_in_either_field_and_across_both() {
         let compiled = CompiledFilter {
             rules: vec![CompiledRule {
+                rule: FilterRule {
+                    target: "title_content".into(),
+                    op: FilterOp::Contains,
+                    value: "广告 and vps".into(),
+                },
                 target: Target::TitleContent,
                 op: FilterOp::Contains,
-                expr: parse_expr("广告 and vps").unwrap(),
+                segments: segments("广告 and vps"),
             }],
             github_repo: None,
             github_kind: None,
@@ -503,6 +558,35 @@ mod tests {
         assert!(compiled.matches(&fields("普通帖", "<p>广告和 vps</p>")));
         assert!(!compiled.matches(&fields("广告帖", "<p>普通内容</p>")));
         assert!(!compiled.matches(&fields("普通帖", "<p>没有关键词</p>")));
+    }
+
+    #[test]
+    fn matched_rule_reports_the_specific_comma_term() {
+        let compiled = CompiledFilter {
+            rules: vec![CompiledRule {
+                rule: FilterRule {
+                    target: "title_content".into(),
+                    op: FilterOp::Contains,
+                    value: "NQ,NodeQuality,TQ,留档".into(),
+                },
+                target: Target::TitleContent,
+                op: FilterOp::Contains,
+                segments: segments("NQ,NodeQuality,TQ,留档"),
+            }],
+            github_repo: None,
+            github_kind: None,
+            github_branch: None,
+        };
+        let fields = FilterFields {
+            title: "出一个 NodeQuality 小鸡",
+            content_html: None,
+            summary_text: None,
+            author: None,
+            url: None,
+        };
+        let matched = compiled.matched_rule(&fields).expect("matched");
+        assert_eq!(matched.target, "title_content");
+        assert_eq!(matched.matched, "NodeQuality");
     }
 
     #[test]
@@ -531,7 +615,7 @@ mod tests {
     fn malformed_comma_segments_are_rejected() {
         for bad in ["广告,", ",广告", "广告,,vps", "广告, vps and", "广告 and, vps", "广告, 'unterminated"]
         {
-            assert!(parse_filter_expr(bad).is_err(), "{bad:?}");
+            assert!(parse_filter_segments(bad).is_err(), "{bad:?}");
         }
     }
 
@@ -572,8 +656,18 @@ mod tests {
     fn not_contains_inverts_the_expression_and_any_rule_hides() {
         let compiled = CompiledFilter {
             rules: vec![
-                CompiledRule { target: Target::Title, op: FilterOp::NotContains, expr: parse_expr("广告").unwrap() },
-                CompiledRule { target: Target::Author, op: FilterOp::Contains, expr: parse_expr("bot").unwrap() },
+                CompiledRule {
+                    rule: FilterRule { target: "title".into(), op: FilterOp::NotContains, value: "广告".into() },
+                    target: Target::Title,
+                    op: FilterOp::NotContains,
+                    segments: segments("广告"),
+                },
+                CompiledRule {
+                    rule: FilterRule { target: "author".into(), op: FilterOp::Contains, value: "bot".into() },
+                    target: Target::Author,
+                    op: FilterOp::Contains,
+                    segments: segments("bot"),
+                },
             ],
             github_repo: None,
             github_kind: None,

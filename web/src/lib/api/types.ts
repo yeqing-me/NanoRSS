@@ -93,6 +93,13 @@ export interface FilterConfig {
   rules: FilterRule[];
 }
 
+export interface MatchedRule {
+  target: string;
+  match: FilterMatch;
+  /** The concrete comma-separated term that matched (the whole value for not_contains). */
+  matched: string;
+}
+
 export interface FilteredEntry {
   id: number;
   feed_id: number;
@@ -100,6 +107,8 @@ export interface FilteredEntry {
   title: string;
   url: string | null;
   filtered_at: number;
+  /** The rule that hid the entry; null for rows recorded before rules were stored. */
+  matched_rule: MatchedRule | null;
 }
 
 export interface GithubToken {

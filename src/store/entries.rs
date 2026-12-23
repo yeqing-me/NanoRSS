@@ -5,7 +5,7 @@ use serde::Serialize;
 use std::collections::HashSet;
 
 use super::feeds::ProxyMode;
-use crate::filter::{self, FilterFields};
+use crate::filter::{self, FilterFields, MatchedRule};
 
 /// What is needed to fetch the full text of one entry: its link and its feed's route.
 #[derive(Debug, Clone)]
@@ -136,10 +136,11 @@ pub fn upsert(
     let mut tombstoned =
         conn.prepare_cached("SELECT 1 FROM entry_tombstones WHERE feed_id = ?1 AND dedupe_key = ?2")?;
     let mut filtered_insert = conn.prepare_cached(
-        "INSERT INTO filtered_entries (feed_id, dedupe_key, url, title, filtered_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)
+        "INSERT INTO filtered_entries (feed_id, dedupe_key, url, title, filtered_at, matched_rule)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT(feed_id, dedupe_key) DO UPDATE SET
-             url = excluded.url, title = excluded.title, filtered_at = excluded.filtered_at",
+             url = excluded.url, title = excluded.title, filtered_at = excluded.filtered_at,
+             matched_rule = excluded.matched_rule",
     )?;
     let mut filtered_delete =
         conn.prepare_cached("DELETE FROM filtered_entries WHERE feed_id = ?1 AND dedupe_key = ?2")?;
@@ -169,19 +170,24 @@ pub fn upsert(
         let found: Option<Stored> = existing
             .query_row(params![feed_id, e.dedupe_key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
             .optional()?;
-        if let Some(filter) = &filter
-            && filter.matches(&FilterFields {
-                title: &e.title,
-                content_html: e.content_html.as_deref(),
-                summary_text: e.summary_text.as_deref(),
-                author: e.author.as_deref(),
-                url: e.url.as_deref(),
-            })
-        {
+        let fields = FilterFields {
+            title: &e.title,
+            content_html: e.content_html.as_deref(),
+            summary_text: e.summary_text.as_deref(),
+            author: e.author.as_deref(),
+            url: e.url.as_deref(),
+        };
+        if let Some(rule) = filter.as_ref().and_then(|filter| filter.matched_rule(&fields)) {
             if let Some((id, _, _, _)) = &found {
                 entry_delete.execute([id])?;
             }
-            filtered_insert.execute(params![feed_id, e.dedupe_key, e.url, e.title, now])?;
+            // A dismissed filtered entry stays dismissed: its tombstone keeps later fetches from re-adding it.
+            if tombstoned.exists(params![feed_id, e.dedupe_key])? {
+                stats.skipped += 1;
+                return Ok(true);
+            }
+            let rule = serde_json::to_string(&rule)?;
+            filtered_insert.execute(params![feed_id, e.dedupe_key, e.url, e.title, now, rule])?;
             stats.skipped += 1;
             return Ok(true);
         }
@@ -278,28 +284,30 @@ pub fn apply_filter_to_existing(conn: &Connection, feed_id: i64, now: i64) -> an
     let mut hits = Vec::new();
     for row in rows {
         let (id, key, url, title, author, content_html, summary_text) = row?;
-        if filter.matches(&FilterFields {
+        let fields = FilterFields {
             title: &title,
             content_html: content_html.as_deref(),
             summary_text: summary_text.as_deref(),
             author: author.as_deref(),
             url: url.as_deref(),
-        }) {
-            hits.push((id, key, url, title));
+        };
+        if let Some(rule) = filter.matched_rule(&fields) {
+            hits.push((id, key, url, title, serde_json::to_string(&rule)?));
         }
     }
     drop(st);
     let mut delete = conn.prepare_cached("DELETE FROM entries WHERE id = ?1")?;
     let mut insert = conn.prepare_cached(
-        "INSERT INTO filtered_entries (feed_id, dedupe_key, url, title, filtered_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)
+        "INSERT INTO filtered_entries (feed_id, dedupe_key, url, title, filtered_at, matched_rule)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT(feed_id, dedupe_key) DO UPDATE SET
-             url = excluded.url, title = excluded.title, filtered_at = excluded.filtered_at",
+             url = excluded.url, title = excluded.title, filtered_at = excluded.filtered_at,
+             matched_rule = excluded.matched_rule",
     )?;
     let mut hidden = 0;
-    for (id, key, url, title) in hits {
+    for (id, key, url, title, rule) in hits {
         delete.execute([id])?;
-        insert.execute(params![feed_id, key, url, title, now])?;
+        insert.execute(params![feed_id, key, url, title, now, rule])?;
         hidden += 1;
     }
     Ok(hidden)
@@ -314,15 +322,18 @@ pub struct FilteredEntry {
     pub title: String,
     pub url: Option<String>,
     pub filtered_at: i64,
+    /// The concrete rule that hid the entry; `None` for rows created before rules were recorded.
+    pub matched_rule: Option<MatchedRule>,
 }
 
 pub fn list_filtered(conn: &Connection, limit: i64) -> anyhow::Result<Vec<FilteredEntry>> {
     let mut st = conn.prepare_cached(
-        "SELECT fe.id, fe.feed_id, COALESCE(f.user_title, f.title), fe.title, fe.url, fe.filtered_at
+        "SELECT fe.id, fe.feed_id, COALESCE(f.user_title, f.title), fe.title, fe.url, fe.filtered_at, fe.matched_rule
          FROM filtered_entries fe JOIN feeds f ON f.id = fe.feed_id
          ORDER BY fe.filtered_at DESC, fe.id DESC LIMIT ?1",
     )?;
     let rows = st.query_map([limit], |r| {
+        let rule: Option<String> = r.get(6)?;
         Ok(FilteredEntry {
             id: r.get(0)?,
             feed_id: r.get(1)?,
@@ -330,9 +341,29 @@ pub fn list_filtered(conn: &Connection, limit: i64) -> anyhow::Result<Vec<Filter
             title: r.get(3)?,
             url: r.get(4)?,
             filtered_at: r.get(5)?,
+            matched_rule: rule.and_then(|raw| serde_json::from_str(&raw).ok()),
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Delete filtered entries from the list and tombstone them, so later fetches do not bring them back.
+pub fn delete_filtered(conn: &Connection, ids: &[i64], now: i64) -> anyhow::Result<usize> {
+    let mut get = conn.prepare_cached("SELECT feed_id, dedupe_key FROM filtered_entries WHERE id = ?1")?;
+    let mut delete = conn.prepare_cached("DELETE FROM filtered_entries WHERE id = ?1")?;
+    let mut tombstone = conn.prepare_cached(
+        "INSERT OR REPLACE INTO entry_tombstones (feed_id, dedupe_key, deleted_at) VALUES (?1, ?2, ?3)",
+    )?;
+    let mut n = 0;
+    for id in ids {
+        let row: Option<(i64, String)> = get.query_row([id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        if let Some((feed_id, key)) = row {
+            delete.execute([id])?;
+            tombstone.execute(params![feed_id, key, now])?;
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 /// Count the entries a parse left unconverted ([`Unchanged`]) as [`upsert`] would have counted them: skipped when
@@ -467,7 +498,32 @@ mod tests {
                 (filtered[0].title.as_str(), filtered[0].url.as_deref(), filtered[0].feed_title.as_str()),
                 ("广告帖", Some("https://a.test/ad"), "t")
             );
+            let rule = filtered[0].matched_rule.as_ref().expect("matched rule");
+            assert_eq!((rule.target.as_str(), rule.op, rule.matched.as_str()), ("title", FilterOp::Contains, "广告"));
             assert!(seen_keys(tx, feed)?.contains("ad"));
+            Ok(())
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn deleting_filtered_entries_tombstones_them_and_keeps_them_hidden() {
+        use crate::filter::{FilterOp, FilterRule};
+        with_feed(|tx, feed| {
+            let rules = vec![FilterRule { target: "title".into(), op: FilterOp::Contains, value: "广告".into() }];
+            tx.execute(
+                "UPDATE feeds SET filter_enabled = 1, filter_rules = ?1 WHERE id = ?2",
+                params![serde_json::to_string(&rules)?, feed],
+            )?;
+            upsert(tx, feed, &[entry("ad", "https://a.test/ad", "广告帖", Some(NOW))], NOW, 0)?;
+            let id = list_filtered(tx, 10)?[0].id;
+            assert_eq!(delete_filtered(tx, &[id, 999_999], NOW + 1)?, 1);
+            assert!(list_filtered(tx, 10)?.is_empty());
+            assert!(seen_keys(tx, feed)?.contains("ad"));
+
+            let stats = upsert(tx, feed, &[entry("ad", "https://a.test/ad", "广告帖", Some(NOW))], NOW + 2, 0)?;
+            assert_eq!(stats.skipped, 1);
+            assert!(list_filtered(tx, 10)?.is_empty());
             Ok(())
         })
         .await;

@@ -17,6 +17,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0010_nodeseek", include_str!("../../migrations/0010_nodeseek.sql")),
     ("0011_nodeseek_cursor", include_str!("../../migrations/0011_nodeseek_cursor.sql")),
     ("0012_keyword_filter", include_str!("../../migrations/0012_keyword_filter.sql")),
+    ("0013_filtered_rule", include_str!("../../migrations/0013_filtered_rule.sql")),
 ];
 
 pub fn latest_version() -> i64 {

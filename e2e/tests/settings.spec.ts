@@ -130,6 +130,58 @@ test('a keyword filter hides matching entries and the filtered page links back t
   await expect(page.locator('#ef-filter-value-0')).toHaveValue("'Weekly 12'");
 });
 
+test('the filtered page is a table with search and a subscription picker', async ({ page, app }) => {
+  const first = await app.subscribe('a');
+  await app.api.patch(`/feeds/${first.id}`, {
+    filter: { enabled: true, rules: [{ target: 'title', match: 'contains', value: "'Weekly 12'" }] },
+  });
+  const other = await app.api.post<{ id: number; title: string }>('/feeds', { url: `${app.origin.url}/feed/0` });
+  await app.api.patch(`/feeds/${other.id}`, {
+    filter: { enabled: true, rules: [{ target: 'title', match: 'contains', value: 'Synthetic 0' }] },
+  });
+
+  await page.goto('/settings/filtered');
+  await expect(page.locator('ul.table')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Local First Weekly 12' })).toBeVisible();
+  await expect(page.getByRole('link', { name: other.title, exact: true }).first()).toBeVisible();
+
+  const search = page.getByRole('searchbox', { name: '筛选已过滤文章' });
+  await search.fill('weekly 12');
+  await expect(page.getByRole('link', { name: 'Local First Weekly 12' })).toBeVisible();
+  await expect(page.getByRole('link', { name: other.title, exact: true })).toHaveCount(0);
+  await search.fill('no-such-title');
+  await expect(page.getByText('没有匹配的文章')).toBeVisible();
+
+  await search.fill('');
+  await page.locator('#filtered-feed').click();
+  await page.getByRole('option', { name: other.title, exact: true }).click();
+  await expect(page.getByRole('link', { name: other.title, exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Local First Weekly 12' })).toHaveCount(0);
+
+  await page.locator('#filtered-feed').click();
+  await page.getByRole('option', { name: '全部订阅', exact: true }).click();
+  const firstRow = page.locator('li.table__row', { has: page.getByRole('link', { name: 'Local First Weekly 12' }) });
+  const side = firstRow.locator('.table__side');
+  await expect(side.locator('.table__rule')).toHaveText("标题 命中 'Weekly 12'");
+  await expect(side.locator('> *').first()).toHaveClass(/table__rule/);
+  await expect(side.locator('> *').nth(1)).toHaveClass(/table__feed/);
+
+  const del = page.getByRole('button', { name: '删除', exact: true });
+  await expect(del).toBeDisabled();
+  const rows = page.locator('li.table__row');
+  const before = await rows.count();
+  await firstRow.getByRole('checkbox').check();
+  await expect(del).toBeEnabled();
+  const otherRow = page.locator('li.table__row', { has: page.getByRole('link', { name: other.title, exact: true }) }).first();
+  await otherRow.getByRole('checkbox').check();
+  await del.click();
+  // Confirm ignores presses within its guard window after arming.
+  await page.waitForTimeout(500);
+  await page.getByRole('button', { name: '确认删除', exact: true }).click();
+  await expect(rows).toHaveCount(before - 2);
+  await expect(page.getByRole('link', { name: 'Local First Weekly 12' })).toHaveCount(0);
+});
+
 test('the privacy page edits the Referer whitelist as a list', async ({ page }) => {
   await page.goto('/settings/proxies');
   await page.locator('a.navitem[href="/settings/privacy"]').click();

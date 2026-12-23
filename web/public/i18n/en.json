@@ -580,6 +580,12 @@
  "请输入关键词表达式": "Enter a keyword expression",
  "表达式无效": "Invalid expression",
  "过滤规则无效": "Invalid filter rules",
- "已过滤": "Filtered",
- "没有被过滤的文章": "No filtered articles"
+  "已过滤": "Filtered",
+  "没有被过滤的文章": "No filtered articles",
+  "全部订阅": "All feeds",
+  "筛选已过滤文章": "Filter filtered articles",
+  "没有匹配的文章": "No matching articles",
+  "已删除 {n} 条已过滤文章": "Deleted {n} filtered articles",
+  "{n} 条已过滤文章会从列表中删除": "{n} filtered articles will be removed from the list",
+  "命中": "Matched"
 }

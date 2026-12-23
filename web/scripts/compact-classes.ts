@@ -39,8 +39,11 @@ export const KEEP: readonly string[] = [
   'savebar',
   'swap',
   'table__edit',
+  'table__feed',
   'table__name',
   'table__row',
+  'table__rule',
+  'table__side',
 ];
 
 const escape = (name: string): string => name.replace(/[-\\^$*+?.()|[\]{}]/g, '\\$&');

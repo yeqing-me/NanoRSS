@@ -38,7 +38,7 @@
         ['folders', '文件夹', 'folder', Folders, ['folders', 'feeds']],
         ['github', 'GitHub', 'branch', Github, ['feeds']],
         ['opml', 'OPML', 'file-up', Opml, []],
-        ['filtered', '已过滤', 'eye-off', Filtered, []],
+        ['filtered', '已过滤', 'eye-off', Filtered, ['feeds']],
       ],
     ],
     ['分享', [['public', '公开页面', 'share', Public, ['feeds', 'folders']]]],
@@ -72,7 +72,7 @@
   $effect.pre(() => {
     void router.path;
     window.scrollTo(0, 0);
-    arm.clear();
+    untrack(() => arm.clear());
   });
   // Where focus lands after a move between levels: the new view's heading going in, the row we came from going back.
   $effect(() => {
